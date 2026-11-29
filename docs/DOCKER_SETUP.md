@@ -82,11 +82,11 @@ Start the gateway:
 
 ```powershell
 docker run -d --name fix-multiplexer `
-  --mount "type=bind,source=$((Resolve-Path .\local.yaml).Path),target=/app/config/local.yaml,readonly" `
+  --mount "type=bind,source=$((Resolve-Path .\local.yaml).Path),target=/app/config/example.yaml,readonly" `
   --mount "type=volume,source=fix-multiplexer-state,target=/app/state" `
   -p 9879:9879 `
   -e FIX_DEV_A_PASSWORD `
-  $Image -config /app/config/local.yaml
+  $Image -config /app/config/example.yaml
 ```
 
 Add an `-e VARIABLE_NAME` for every environment credential referenced by the config. Add read-only mounts for any referenced certificates or secret files. Ensure the named volume is writable by the image's nonroot user. Preserve the volume across restarts: it contains FIX sequence state and replay history. Do not delete or reset it without coordinating session recovery with peers. Protect it as sensitive data.
@@ -94,6 +94,14 @@ Add an `-e VARIABLE_NAME` for every environment credential referenced by the con
 For file-based Drop Copy capture, add a separate writable host-directory mount and an `outputs` entry. The Go executable writes the files directly; the small runtime image needs no extra utilities. See [file output setup](FILE_OUTPUTS.md#docker-host-files), including directory permissions, rotation and possible-duplicate metadata.
 
 Check startup with `docker logs fix-multiplexer`. After editing the mounted config, restart the container with `docker restart fix-multiplexer` to load changes. If environment variables or Docker mount/port options change, recreate the container with updated options while retaining the named volume.
+
+## Container health
+
+Images built from the current Dockerfile include a Docker health check. Check its status with `docker ps` or `docker inspect --format '{{.State.Health.Status}}' fix-multiplexer`. The check uses the configured `/live` endpoint to verify that the management HTTP server responds. It does not verify FIX routing, upstream connectivity, storage or connected clients. An upstream outage or no developer connections does not by itself make the container unhealthy. Docker's health status alone does not restart a container.
+
+The image health check reads `/app/config/example.yaml`, which is why the start command mounts the operator's config at that path. If the gateway uses a different config path, override the health check to run `/app/fix-multiplexer -config <same-path> -probe live`, using an exec-form health check (the image has no shell). The configured `service.health_bind` must be enabled. If management HTTP is intentionally disabled, disable the Docker health check too (for example, `docker run --no-healthcheck`); Docker will not then report application health. Because the probe rereads the config file, restart the container after editing it so the probe and running service use matching settings.
+
+This health check is present only in images built with this Dockerfile change; the previously published `v0.1.0` image does not gain it automatically. Use `/ready` separately when monitoring upstream connection and routing readiness; do not configure restart automation to use readiness for ordinary upstream outages.
 
 ## Network access and clients
 

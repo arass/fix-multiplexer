@@ -27,4 +27,5 @@ COPY third_party /app/third_party
 COPY THIRD_PARTY_NOTICES.md /app/THIRD_PARTY_NOTICES.md
 COPY LICENSE /app/LICENSE
 COPY --from=build --chown=65532:65532 /state /app/state
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD ["/app/fix-multiplexer", "-config", "/app/config/example.yaml", "-probe", "live"]
 ENTRYPOINT ["/app/fix-multiplexer"]
