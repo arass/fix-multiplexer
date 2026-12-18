@@ -10,6 +10,14 @@ Optional per-client `allowed_ips` is checked against the TCP peer IP in the engi
 
 ## Message handling and boundaries
 
+### Who validates orders
+
+The upstream counterparty decides which business tags an order needs, which values it accepts and whether an order is valid. The multiplexer should forward application fields unchanged whenever it can preserve them faithfully. Do not add gateway rules for order composition, venue-specific tag combinations or trading eligibility. Apply configured access and routing policies, enforce session integrity and resource limits, and reject a submission explicitly if forwarding it would lose or misassociate fields.
+
+QuickFIX/Go currently also checks required tags, field membership, types and enumerations against the active dictionary before application callbacks. These checks can reject messages a venue would accept. The [optional order dictionary](CONFIGURATION.md#orders-and-multileg-options) covers some such differences. When relaxing validation, test that duplicate fields cannot silently overwrite each other and that each leg retains its own fields, order and group boundaries in both directions.
+
+### Routing and delivery
+
 Optional file outputs subscribe directly to upstream application callbacks, independently of network clients' logged-on state. They inherit or narrow the global fanout type policy and obey the global deny list. Each output owns a bounded queue and a single file writer; it has no FIX identity, listener, sequences or resend store. JSONL records preserve the upstream snapshot plus explicit original `PossDupFlag (43)`, `OrigSendingTime (122)` and upstream sequence metadata. Downstream frames continue to be reconstructed independently. Admin callbacks, gateway-generated notices and outbound replay callbacks are excluded from file capture. See [file output semantics](FILE_OUTPUTS.md).
 
 Confirmed policy: deliver valid inbound PossDup application messages; the flag is not a reason to discard them. Outbound replay callbacks must not initiate a second routing operation. Duplicate business delivery remains possible and clients must tolerate it.
