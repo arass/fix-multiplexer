@@ -27,7 +27,7 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `upstream.sender_comp_id`, `upstream.target_comp_id` | Required gateway and counterparty identities. |
 | `upstream.store_dir`, `downstream.store_dir` | Required distinct durable store directories. |
 | `upstream.reconnect_interval` | `60s`; at least `1s`. |
-| `upstream.reset_on_logon` | `false` by default. Also accepts `true` or `auto`. See [upstream sequence resets](#upstream-sequence-resets). |
+| `upstream.reset_on_logon` | Defaults to `auto`, or `false` if logout or disconnect resets are enabled. Also accepts `true`. See [upstream sequence resets](#upstream-sequence-resets). |
 | `upstream.reset_on_logout` | `false` by default. Enable to reset when the engine processes a FIX Logout. |
 | `upstream.reset_on_disconnect` | `false` by default. Enable to reset even on unexpected disconnects and failed handshakes. |
 | `upstream.app_message_types` | `D`, `F`, `G`, `H`, `V`, `x`; explicit `[]` blocks submissions. |
@@ -58,14 +58,14 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 
 ## Upstream sequence resets
 
-Omit all three settings to keep sequence numbers and replay history across reconnects. These options apply only to the upstream FIX initiator. Older binaries reject the new keys. Check the counterparty's policy before enabling them. A completed reset starts both directions at 1 and ends FIX replay for the previous session. Reconcile outstanding orders and missing execution reports separately.
+The upstream initiator tries normal recovery first by default. It will negotiate a reset only if the counterparty explicitly signals one during Logon. A completed reset starts both directions at 1 and ends FIX replay for the previous session. Reconcile outstanding orders and missing execution reports separately. Downstream sessions retain their independent sequence numbers.
 
-For a counterparty that explicitly signals a reset during Logon and accepts a second reset handshake, add the following under `upstream`:
+**Upgrading an existing deployment?** The previous default was `false`. To keep declining peer resets, explicitly set `reset_on_logon: false` under `upstream`. Older binaries without reset support reject these keys. Omitting all three settings now gives these defaults.
 
 ```yaml
   reset_on_logon: auto
-  # reset_on_logout: false
-  # reset_on_disconnect: false
+  reset_on_logout: false
+  reset_on_disconnect: false
 ```
 
 - `false` keeps normal recovery. The gateway declines unsolicited resets.
@@ -74,7 +74,7 @@ For a counterparty that explicitly signals a reset during Logon and accepts a se
 
 An outage, retry count, gap size, missing replay, authentication error, Reject, or Logout text cannot trigger `auto`. A peer that only sends “sequence too low” or closes the connection requires operator coordination. Confirm that the peer supports this exchange and protect the connection against impersonation. Loss of confirmation can leave the two sides with different histories. A crash during the confirmed file-store reset can also require manual recovery.
 
-Enabling either logout or disconnect reset is incompatible with `auto`. With any unconditional reset enabled, QuickFIX/Go sends `141=Y` when both counters are at 1, including on a fresh store. The peer must confirm the request with `141=Y` and `34=1`.
+If either logout or disconnect reset is enabled, an omitted `reset_on_logon` defaults to `false` for compatibility. Explicit `auto` conflicts with either switch enabled and fails validation. With any unconditional reset enabled, QuickFIX/Go sends `141=Y` when both counters are at 1, including on a fresh store. The peer must confirm the request with `141=Y` and `34=1`.
 
 ## Per-client source IP restrictions
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"fix-multiplexer/internal/config"
 	"github.com/quickfixgo/quickfix"
 )
 
@@ -18,12 +19,13 @@ import (
 // confirmation. Use the engine to encode and parse the synthetic FIX messages.
 func TestUpstreamResetOnWire(t *testing.T) {
 	for _, tc := range []struct {
-		name, mode         string
+		name               string
+		mode               config.LogonReset
 		logout, disconnect bool
 	}{
-		{"confirmed", "auto", false, false},
+		{"confirmed", "", false, false},
 		{"declined", "auto", false, false},
-		{"network", "auto", false, false},
+		{"network", "", false, false},
 		{"forced", "true", false, false},
 		{"logout", "false", true, false},
 		{"disconnect", "false", false, true},
@@ -44,7 +46,9 @@ func TestUpstreamResetOnWire(t *testing.T) {
 			c := runtimeConfig(t)
 			c.Upstream.Port = venue.Addr().(*net.TCPAddr).Port
 			c.Downstream.Listen = listener.Addr().String()
-			c.Upstream.ResetOnLogon = tc.mode
+			if tc.mode != "" {
+				c.Upstream.ResetOnLogon = tc.mode
+			}
 			c.Upstream.ResetOnLogout = tc.logout
 			c.Upstream.ResetOnDisconnect = tc.disconnect
 			r, err := New(c)

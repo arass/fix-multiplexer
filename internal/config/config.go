@@ -51,8 +51,19 @@ type TLS struct {
 	RequireClientCert bool   `yaml:"require_client_cert"`
 }
 
+// LogonReset distinguishes an omitted policy from an explicitly empty string.
+type LogonReset string
+
+func (p *LogonReset) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.ScalarNode || n.Value == "" {
+		return errors.New("invalid upstream.reset_on_logon")
+	}
+	*p = LogonReset(n.Value)
+	return nil
+}
+
 type Upstream struct {
-	ResetOnLogon      string        `yaml:"reset_on_logon,omitempty"`
+	ResetOnLogon      LogonReset    `yaml:"reset_on_logon,omitempty"`
 	ResetOnLogout     bool          `yaml:"reset_on_logout,omitempty"`
 	ResetOnDisconnect bool          `yaml:"reset_on_disconnect,omitempty"`
 	ReconnectInterval time.Duration `yaml:"reconnect_interval"`
@@ -138,7 +149,7 @@ func Defaults() Config {
 	c.Service = Service{Name: "fix-multiplexer", Mode: "nonproduction", Bind: "127.0.0.1", HealthBind: "127.0.0.1:8081", MaxMessageBytes: 1 << 20, UpstreamQueue: 1000, DownstreamQueue: 1000, ShutdownTimeout: 10 * time.Second, StartupTimeout: 15 * time.Second}
 	c.Upstream.Version, c.Downstream.Version = "FIX.4.4", "FIX.4.4"
 	c.Upstream.ReconnectInterval = 60 * time.Second
-	c.Upstream.ResetOnLogon = "false"
+	c.Upstream.ResetOnLogon = "auto"
 	c.Upstream.AppTypes = []string{"D", "F", "G", "H", "V", "x"}
 	c.Downstream.DuplicatePolicy = "reject-new"
 	c.Fanout = Fanout{Mode: "live-only", AppTypes: []string{"8", "9", "j", "W", "X", "Y", "y"}}
@@ -149,6 +160,9 @@ func Defaults() Config {
 
 func Load(r io.Reader) (Config, error) {
 	c := Defaults()
+	// Resolve an omitted policy after decoding the two lifecycle switches.
+	defaultLogon := c.Upstream.ResetOnLogon
+	c.Upstream.ResetOnLogon = ""
 	data, err := io.ReadAll(io.LimitReader(r, (1<<20)+1))
 	if err != nil || len(data) > 1<<20 {
 		return Config{}, errors.New("configuration unreadable or exceeds 1MiB")
@@ -161,6 +175,13 @@ func Load(r io.Reader) (Config, error) {
 	var extra any
 	if err := d.Decode(&extra); err != io.EOF {
 		return Config{}, errors.New("configuration must contain exactly one YAML document")
+	}
+	if c.Upstream.ResetOnLogon == "" {
+		c.Upstream.ResetOnLogon = defaultLogon
+		if c.Upstream.ResetOnLogout || c.Upstream.ResetOnDisconnect {
+			// Preserve existing configurations with only a lifecycle reset.
+			c.Upstream.ResetOnLogon = "false"
+		}
 	}
 	if err := c.Validate(); err != nil {
 		return Config{}, err

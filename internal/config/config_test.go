@@ -37,10 +37,15 @@ func TestUpstreamResetPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		fields, logon      string
+		fields             string
+		logon              LogonReset
 		logout, disconnect bool
 	}{
-		{"", "false", false, false},
+		{"", "auto", false, false},
+		{"reset_on_logout: false\n  reset_on_disconnect: false", "auto", false, false},
+		{"reset_on_logout: true", "false", true, false},
+		{"reset_on_disconnect: true", "false", false, true},
+		{"reset_on_logon: \"\"", "", false, false},
 		{"reset_on_logon: false", "false", false, false},
 		{"reset_on_logon: true", "true", false, false},
 		{"reset_on_logon: auto", "auto", false, false},

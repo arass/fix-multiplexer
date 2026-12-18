@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"fix-multiplexer/internal/config"
 	"fix-multiplexer/internal/observability"
 	"github.com/quickfixgo/quickfix"
 )
@@ -16,7 +17,6 @@ func (failedResetStore) Reset() error { return errors.New("synthetic store failu
 
 func TestResetCommitFailureBlocksRouting(t *testing.T) {
 	c := runtimeConfig(t)
-	c.Upstream.ResetOnLogon = "auto"
 	r, err := New(c)
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +50,7 @@ func TestResetCommitFailureBlocksRouting(t *testing.T) {
 
 func TestLifecycleResetIsScopedToUpstream(t *testing.T) {
 	c := runtimeConfig(t)
+	c.Upstream.ResetOnLogon = "false"
 	c.Upstream.ResetOnLogout = true
 	r, err := New(c)
 	if err != nil {
@@ -73,7 +74,7 @@ func TestLifecycleResetIsScopedToUpstream(t *testing.T) {
 }
 
 func TestResetSettingsOnlyAffectUpstream(t *testing.T) {
-	for _, mode := range []string{"false", "true", "auto"} {
+	for _, mode := range []config.LogonReset{"false", "true", "auto"} {
 		c := runtimeConfig(t)
 		c.Upstream.ResetOnLogon = mode
 		c.Upstream.ResetOnLogout = mode == "false"
@@ -100,7 +101,7 @@ func TestAutoResetHandshake(t *testing.T) {
 		name   string
 		change func(*quickfix.Message)
 	}{
-		{"confirm", nil}, {"lost", nil}, {"declined", nil}, {"default", nil}, {"active", nil},
+		{"confirm", nil}, {"lost", nil}, {"declined", nil}, {"disabled", nil}, {"active", nil},
 		{"wrong session", func(m *quickfix.Message) { m.Header.SetString(49, "OTHER") }},
 		{"stale", func(m *quickfix.Message) { m.Header.SetString(52, "20251231-11:59:00.000") }},
 		{"replayed", func(m *quickfix.Message) { m.Header.SetBool(43, true) }},
@@ -110,7 +111,7 @@ func TestAutoResetHandshake(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, now := testStore(t, 0)
 			var logs bytes.Buffer
-			p := &upstreamReset{auto: tc.name != "default", store: s, observer: observability.New(&logs), now: func() time.Time { return *now }}
+			p := &upstreamReset{auto: tc.name != "disabled", store: s, observer: observability.New(&logs), now: func() time.Time { return *now }}
 			old := framed("D").Bytes()
 			if err := s.SaveMessageAndIncrNextSenderMsgSeqNum(1, old); err != nil {
 				t.Fatal(err)

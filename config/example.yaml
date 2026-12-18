@@ -19,10 +19,25 @@ upstream:
   host: 127.0.0.1 # counterparty host
   port: 9880
   reconnect_interval: 60s # wait between exchange reconnect attempts; default 60s
-  # All resets default to false. A reset ends replay for the previous session.
-  # reset_on_logon: false # true = every attempt, auto = peer-signaled reset retry
-  # reset_on_logout: false # reset when processing a FIX Logout
-  # reset_on_disconnect: false # includes network failures and failed Logons
+  # Upstream only. A reset restarts both counters at 1 and ends replay of
+  # the previous session. Check your counterparty's policy before changing these.
+  #
+  # reset_on_logon: auto
+  #   auto (default)  Try normal recovery first. Only a Logon reply with
+  #                   141=Y and 34=1 triggers one reset retry. Keep local
+  #                   history until the peer confirms with 141=Y and 34=1.
+  #                   An outage or "sequence too low" alone won't trigger it.
+  #   false           Decline peer reset requests and use normal FIX recovery.
+  #   true            Clear local history BEFORE every Logon attempt, even
+  #                   if the connection or authentication subsequently fails.
+  #
+  # reset_on_logout: false
+  #   true resets when processing a FIX Logout. Default false keeps history.
+  # reset_on_disconnect: false
+  #   true resets on every disconnect, including outages and failed Logons.
+  #   Default false keeps history across network interruptions.
+  # If either option above is true, omit reset_on_logon (defaults to false
+  # in that case) or set it to false or true. Explicit auto is incompatible.
   sender_comp_id: MULTIPLEXER # gateway identity assigned by the counterparty
   target_comp_id: MOCKVENUE # counterparty identity
   store_dir: ./state/upstream # durable session history; protect and retain on restart
