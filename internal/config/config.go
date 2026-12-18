@@ -26,15 +26,16 @@ type Config struct {
 }
 
 type Service struct {
-	Name            string        `yaml:"name"`
-	Mode            string        `yaml:"mode"`
-	Bind            string        `yaml:"bind"`
-	HealthBind      string        `yaml:"health_bind"`
-	MaxMessageBytes int           `yaml:"max_message_bytes"`
-	UpstreamQueue   int           `yaml:"upstream_queue_messages"`
-	DownstreamQueue int           `yaml:"downstream_queue_messages_per_client"`
-	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
-	StartupTimeout  time.Duration `yaml:"startup_timeout"`
+	ApplicationValidation string        `yaml:"application_validation"`
+	Name                  string        `yaml:"name"`
+	Mode                  string        `yaml:"mode"`
+	Bind                  string        `yaml:"bind"`
+	HealthBind            string        `yaml:"health_bind"`
+	MaxMessageBytes       int           `yaml:"max_message_bytes"`
+	UpstreamQueue         int           `yaml:"upstream_queue_messages"`
+	DownstreamQueue       int           `yaml:"downstream_queue_messages_per_client"`
+	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout"`
+	StartupTimeout        time.Duration `yaml:"startup_timeout"`
 }
 
 // Secret references contain no credential values in the configuration itself.
@@ -148,6 +149,7 @@ type Logging struct {
 func Defaults() Config {
 	var c Config
 	c.Service = Service{Name: "fix-multiplexer", Mode: "nonproduction", Bind: "127.0.0.1", HealthBind: "127.0.0.1:8081", MaxMessageBytes: 1 << 20, UpstreamQueue: 1000, DownstreamQueue: 1000, ShutdownTimeout: 10 * time.Second, StartupTimeout: 15 * time.Second}
+	c.Service.ApplicationValidation = "proxy"
 	c.Upstream.Version, c.Downstream.Version = "FIX.4.4", "FIX.4.4"
 	c.Upstream.ReconnectInterval = 60 * time.Second
 	c.Upstream.ResetOnLogon = "auto"
@@ -206,6 +208,9 @@ func (c Config) Validate() error {
 	invalid := func(field string) error { return fmt.Errorf("invalid configuration: %s", field) }
 	if c.Service.Mode != "nonproduction" {
 		return invalid("service.mode must be nonproduction")
+	}
+	if c.Service.ApplicationValidation != "proxy" && c.Service.ApplicationValidation != "strict" {
+		return invalid("service.application_validation must be proxy or strict")
 	}
 	if !identifier.MatchString(c.Service.Name) {
 		return invalid("service.name")

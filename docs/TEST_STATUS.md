@@ -1,5 +1,7 @@
 # Acceptance evidence and remaining work
 
+`TestApplicationValidation` checks mode selection. The `TestProxy` cases cover scalar extensions, missing business fields, duplicate fields, malformed groups, header values and Logon requirements. `TestExtendedOrderSessions` compares default proxy and strict modes, including a genuine upstream ResendRequest for a two-leg order in proxy mode.
+
 `TestOrderPolicyDefaultsAndOverrides` checks omitted, explicit and empty submission lists. `TestOrderDictionaryValidation` checks standard and extended validation, including missing and misordered legs. `TestExtendedOrderSessions` (integration) sends synthetic D, G, F, AB and AC messages through loopback FIX sessions and checks a returning execution report. These tests use QuickFIX/Go peers and do not establish live counterparty compatibility.
 
 Downstream U21/I12 tests cover client-requested and gateway-offered resets. A QuickFIX/Go client with all reset switches disabled sent 71 when the gateway expected 2818. The first Logon failed. The retry completed the TestRequest exchange and the gateway returned the expected upstream-outage reject at 3 referencing the client's order at 2. QuickFIX/J 2.3.2 also recovered automatically, submitted an order and received the next report at 3. Both other Java clients continued their sequences.

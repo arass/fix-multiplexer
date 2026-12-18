@@ -37,6 +37,12 @@ func settingsWithPaths(c config.Config, paths map[quickfix.SessionID]string) (*q
 		s    *quickfix.Settings
 		path string
 	}{{u, c.Upstream.Dictionary}, {d, c.Downstream.Dictionary}} {
+		// The engine has only one dictionary setting for both admin and
+		// application messages. In proxy mode the callbacks select the
+		// appropriate QuickFIX validator before doing any application work.
+		if c.Service.ApplicationValidation == "proxy" {
+			continue
+		}
 		path := p.path
 		if path == "" {
 			path = "spec/FIX44.xml"

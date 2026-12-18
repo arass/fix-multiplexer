@@ -31,6 +31,8 @@ type Application struct {
 	sendAdmin                                func(quickfix.Messagable, quickfix.SessionID) error
 	clientStores                             map[quickfix.SessionID]*guardedStore
 	UpstreamDictionary, DownstreamDictionary *datadictionary.DataDictionary
+	adminValidator                           quickfix.Validator
+	appValidator                             quickfix.Validator
 	MaxMessageBytes                          int
 	Username, Password                       string
 	ClientPasswords                          map[string]string
@@ -135,6 +137,11 @@ func (a *Application) ToApp(m *quickfix.Message, id quickfix.SessionID) error {
 	return nil
 }
 func (a *Application) FromAdmin(m *quickfix.Message, id quickfix.SessionID) quickfix.MessageRejectError {
+	if a.adminValidator != nil {
+		if err := a.adminValidator.Validate(m); err != nil {
+			return err
+		}
+	}
 	store := a.clientStores[id]
 	var previous lowLogon
 	if store != nil {
@@ -241,6 +248,11 @@ func (a *Application) FromApp(m *quickfix.Message, id quickfix.SessionID) quickf
 	}
 	if len(m.Bytes()) > a.MaxMessageBytes {
 		return reject(m, "gateway: message exceeds limit", 5)
+	}
+	if a.appValidator != nil {
+		if err := a.appValidator.Validate(m); err != nil {
+			return err
+		}
 	}
 	dict := a.DownstreamDictionary
 	if id == a.Upstream {

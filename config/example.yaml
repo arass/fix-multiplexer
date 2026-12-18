@@ -4,6 +4,13 @@
 # See README.md for setup, TLS, credentials, and the current local security limitation.
 service:
   name: fix-multiplexer
+  # Both directions. Omit for proxy, or use strict for the earlier behavior.
+  # proxy   Let peers decide which scalar business tags and values are valid.
+  #         Keep FIX session checks, duplicate detection and group structure.
+  # strict  Also enforce the dictionary's required business tags, allowed
+  #         fields, types and enum values. Vendor extensions may be rejected.
+  # Both modes require a dictionary describing message types and groups.
+  application_validation: proxy
   mode: nonproduction # required compatibility value; see docs/CONFIGURATION.md
   bind: 127.0.0.1 # validated loopback address; FIX listener is set under downstream
   health_bind: 127.0.0.1:8081 # local /live, /ready and /metrics; use "" to disable
@@ -45,9 +52,9 @@ upstream:
   # For credentials or TLS, see README.md; do not put credential values here.
   # username: {env: FIX_UPSTREAM_USERNAME}
   # password: {env: FIX_UPSTREAM_PASSWORD}
-  # Default dictionary is spec/FIX44.xml. For venues using extra order fields
-  # (e.g. 47, standalone 336, option tags 201/205 or 21 on cancels), uncomment
-  # BOTH dictionary lines. The image includes both files. See docs/CONFIGURATION.md.
+  # Default dictionary is spec/FIX44.xml. Proxy mode already allows extra
+  # scalar order tags. For strict mode with selected extensions (47, standalone
+  # 336, option tags 201/205 or 21 on cancels), uncomment BOTH dictionary lines.
   # dictionary: spec/FIX44-orders.xml
   # Application messages allowed from developers to the counterparty:
   # D New Order Single, F Order Cancel Request, G Order Cancel/Replace Request,

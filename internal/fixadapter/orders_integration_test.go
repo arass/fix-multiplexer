@@ -14,6 +14,12 @@ import (
 )
 
 func TestExtendedOrderSessions(t *testing.T) {
+	for _, mode := range []string{"proxy", "strict", "strict-extended"} {
+		t.Run(mode, func(t *testing.T) { runOrderSessions(t, mode) })
+	}
+}
+
+func runOrderSessions(t *testing.T, mode string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	listen := func() net.Listener {
@@ -28,7 +34,14 @@ func TestExtendedOrderSessions(t *testing.T) {
 	c := runtimeConfig(t)
 	c.Upstream.Port = up.Addr().(*net.TCPAddr).Port
 	c.Downstream.Listen = down.Addr().String()
-	c.Upstream.Dictionary, c.Downstream.Dictionary = orderDictionary, orderDictionary
+	// Mock peers understand the extended dialect. Only strict-extended
+	// installs that dictionary on the gateway.
+	if mode != "proxy" {
+		c.Service.ApplicationValidation = "strict"
+	}
+	if mode == "strict-extended" {
+		c.Upstream.Dictionary, c.Downstream.Dictionary = orderDictionary, orderDictionary
+	}
 	venue, client := testfix.NewPeer(), testfix.NewPeer()
 	vs, venueID, err := testfix.Settings(c.Upstream.Target, c.Upstream.Sender, up.Addr().String(), orderDictionary, false)
 	if err != nil {
@@ -63,6 +76,20 @@ func TestExtendedOrderSessions(t *testing.T) {
 
 	stock := testfix.Order("stock")
 	stock.Body.SetString(47, "A")
+	if mode == "strict" {
+		if err := quickfix.SendToTarget(stock, clientID); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			rej := wait(t, ctx, client.Admin)
+			if rej.IsMsgTypeOf("3") {
+				if tag, _ := rej.Body.GetInt(371); tag != 47 {
+					t.Fatalf("expected strict rejection of tag 47, got %d", tag)
+				}
+				return
+			}
+		}
+	}
 	stock.Body.SetString(336, "3")
 	stock.Body.SetString(65, "Z")
 	replace := testfix.Order("replace")
@@ -99,32 +126,63 @@ func TestExtendedOrderSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := wait(t, ctx, to.Messages)
-		if !got.IsMsgTypeOf(typ) {
-			t.Fatalf("expected forwarded %s", typ)
-		}
-		for _, tag := range m.Body.Tags() {
-			want, err := m.Body.GetString(tag)
-			value, gotErr := got.Body.GetString(tag)
-			if err != nil || gotErr != nil || value != want {
-				t.Fatalf("%s: changed body tag %d", typ, tag)
-			}
-		}
-		if typ == "AB" || typ == "AC" {
-			legs := orderLegs(608, 609)
-			if err := got.Body.GetGroup(legs); err != nil || legs.Len() != 2 {
-				t.Fatalf("%s: invalid legs: %v", typ, err)
-			}
-			want := orderLegs(608, 609)
-			if err := m.Body.GetGroup(want); err != nil {
+		checkOrderBody(t, typ, m, got)
+		if typ == "AB" && mode == "proxy" {
+			// The session store must replay the original group, even though
+			// proxy validation selects the dictionary in the callback.
+			seq, err := got.Header.GetInt(34)
+			if err != nil {
 				t.Fatal(err)
 			}
-			for i := 0; i < 2; i++ {
-				for _, tag := range want.Get(i).Tags() {
-					a, err := want.Get(i).GetString(tag)
-					b, gotErr := legs.Get(i).GetString(tag)
-					if err != nil || gotErr != nil || a != b {
-						t.Fatalf("%s: changed leg %d tag %d", typ, i, tag)
-					}
+			if err := testfix.WaitTarget(ctx, venueID, seq+1); err != nil {
+				t.Fatal(err)
+			}
+			if err := quickfix.SetNextTargetMsgSeqNum(venueID, seq); err != nil {
+				t.Fatal(err)
+			}
+			req := quickfix.NewMessage()
+			req.Header.SetString(35, "2")
+			req.Body.SetInt(7, seq)
+			req.Body.SetInt(16, seq)
+			if err := quickfix.SendToTarget(req, venueID); err != nil {
+				t.Fatal(err)
+			}
+			replayed := wait(t, ctx, venue.Messages)
+			if dup, _ := replayed.Header.GetBool(43); !dup {
+				t.Fatal("expected multileg replay")
+			}
+			checkOrderBody(t, typ, m, replayed)
+		}
+	}
+}
+
+func checkOrderBody(t *testing.T, typ string, m, got *quickfix.Message) {
+	t.Helper()
+	if !got.IsMsgTypeOf(typ) {
+		t.Fatalf("expected forwarded %s", typ)
+	}
+	for _, tag := range m.Body.Tags() {
+		want, err := m.Body.GetString(tag)
+		value, gotErr := got.Body.GetString(tag)
+		if err != nil || gotErr != nil || value != want {
+			t.Fatalf("%s: changed body tag %d", typ, tag)
+		}
+	}
+	if typ == "AB" || typ == "AC" {
+		legs := orderLegs(608, 609)
+		if err := got.Body.GetGroup(legs); err != nil || legs.Len() != 2 {
+			t.Fatalf("%s: invalid legs: %v", typ, err)
+		}
+		want := orderLegs(608, 609)
+		if err := m.Body.GetGroup(want); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			for _, tag := range want.Get(i).Tags() {
+				a, err := want.Get(i).GetString(tag)
+				b, gotErr := legs.Get(i).GetString(tag)
+				if err != nil || gotErr != nil || a != b {
+					t.Fatalf("%s: changed leg %d tag %d", typ, i, tag)
 				}
 			}
 		}

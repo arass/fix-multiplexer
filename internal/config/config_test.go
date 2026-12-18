@@ -58,6 +58,31 @@ func TestOrderPolicyDefaultsAndOverrides(t *testing.T) {
 	}
 }
 
+func TestApplicationValidation(t *testing.T) {
+	data, err := os.ReadFile("../../config/example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ field, want string }{
+		{"", "proxy"},
+		{"application_validation: proxy", "proxy"},
+		{"application_validation: strict", "strict"},
+		{"application_validation: false", ""},
+		{"application_validation: off", ""},
+		{"application_validation: invalid", ""},
+	} {
+		input := strings.Replace(string(data), "application_validation: proxy", tc.field, 1)
+		c, err := Load(strings.NewReader(input))
+		if tc.want == "" {
+			if err == nil || !strings.Contains(err.Error(), "application_validation") {
+				t.Fatalf("%q: expected validation error, got %v", tc.field, err)
+			}
+		} else if err != nil || c.Service.ApplicationValidation != tc.want {
+			t.Fatalf("%q: got %q, %v", tc.field, c.Service.ApplicationValidation, err)
+		}
+	}
+}
+
 func TestUpstreamResetPolicies(t *testing.T) {
 	data, err := os.ReadFile("../../config/example.yaml")
 	if err != nil {

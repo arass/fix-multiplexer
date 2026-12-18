@@ -14,7 +14,7 @@ Optional per-client `allowed_ips` is checked against the TCP peer IP in the engi
 
 The upstream counterparty decides which business tags an order needs, which values it accepts and whether an order is valid. The multiplexer should forward application fields unchanged whenever it can preserve them faithfully. Do not add gateway rules for order composition, venue-specific tag combinations or trading eligibility. Apply configured access and routing policies, enforce session integrity and resource limits, and reject a submission explicitly if forwarding it would lose or misassociate fields.
 
-QuickFIX/Go currently also checks required tags, field membership, types and enumerations against the active dictionary before application callbacks. These checks can reject messages a venue would accept. The [optional order dictionary](CONFIGURATION.md#orders-and-multileg-options) covers some such differences. When relaxing validation, test that duplicate fields cannot silently overwrite each other and that each leg retains its own fields, order and group boundaries in both directions.
+In [proxy mode](CONFIGURATION.md#application-validation) the session engine handles framing, sequencing and field layout. The callbacks use QuickFIX/Go's full dictionary validator for administrative messages and a structural view of the shared dictionary for application messages. The latter keeps the session header, trailer and group definitions, treats scalar values as strings and lets QuickFIX walk the original fields for duplicates. A field map alone can hide repeated tags. Strict mode uses the full configured dictionary in the session engine for all messages.
 
 ### Routing and delivery
 

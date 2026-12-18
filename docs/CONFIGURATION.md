@@ -15,6 +15,7 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | Key | Default and purpose |
 |---|---|
 | `service.name` | `fix-multiplexer`; service identifier. |
+| `service.application_validation` | `proxy` (default) or `strict`. One [validation policy](#application-validation) applies in both directions. |
 | `service.mode` | `nonproduction`; the only accepted value, retained for configuration compatibility. This field does not select a different delivery or security policy. |
 | `service.bind` | `127.0.0.1`; validated loopback service address. |
 | `service.health_bind` | `127.0.0.1:8081`; empty disables management HTTP. |
@@ -57,15 +58,35 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `logging.redact_tags` | Empty; metadata mode omits all message bodies regardless of this list. |
 | `outputs` | Omitted: no file capture. Optional file subscribers with their own receive filters, bounded queues, size/day rotation and file-count retention. See [file output configuration](FILE_OUTPUTS.md). |
 
+## Application validation
+
+**Upgrade impact.** Existing configurations that omit this key now use `proxy`. Orders and reports that previously failed local business-field validation can reach the other peer. Choose `strict` before upgrading if clients rely on the previous local rejections.
+
+```yaml
+service:
+  application_validation: proxy
+```
+
+| Mode | Behavior |
+|---|---|
+| `proxy` | Leave nonempty scalar business values to the peer, including unfamiliar enums and formats. Allow extra top-level scalar tags and omitted business fields. A peer can reject an order that the gateway forwards. |
+| `strict` | Apply the configured dictionary's business-field membership, required fields, types and enumerations. Retain the previous allowance for user-defined tags (5000 and above). |
+
+Both modes keep session and Logon checks, authentication, message-type policies, size limits and repeating group checks. Message types and group layouts must be in the shared dictionary. Duplicate scalar tags, empty fields, missing required groups and incorrect group counts can still cause a session Reject. Keep custom group members in the dictionary. A tag unknown to the group can mark its end and be interpreted as a top-level field. The gateway cannot infer a private group layout or translate between dialects.
+
 ## Orders and multileg options
 
 The standard FIX 4.4 dictionary supports `AB` (New Order Multileg) and `AC` (Multileg Order Cancel/Replace). A single-leg option can use `D`. Use `F` for an Order Cancel Request.
 
 **Upgrade impact.** Omitting `upstream.app_message_types` now permits `AB` and `AC` for writable clients. To preserve the old policy, explicitly list `["D", "F", "G", "H", "V", "x"]`. If you already have a list, append only the types you need. Retain existing restrictions and review `fanout.deny_message_types`, which overrides both directions.
 
-For peers using the extra fields below, merge these settings into your existing sections. Both dictionaries ship in the image under `/app/spec`. Relative paths work from the repository root or the image's default working directory. A volume mounted over `/app/spec` hides the bundled files.
+For the extra scalar fields below, **proxy mode works with the standard dictionary**. Leave both dictionary keys unset unless you need custom message or group definitions.
+
+To retain strict validation with the selected extensions, merge the following into your existing sections. Both dictionaries ship in the image under `/app/spec`. Relative paths work from the repository root or the image's default working directory. A volume mounted over `/app/spec` hides the bundled files.
 
 ```yaml
+service:
+  application_validation: strict
 upstream:
   dictionary: spec/FIX44-orders.xml
   app_message_types: ["D", "F", "G", "H", "V", "x", "AB", "AC"]
@@ -82,7 +103,7 @@ The [extended dictionary](../spec/FIX44-orders.xml) adds optional top-level fiel
 | Cancel (`F`) | HandlInst (21), PutOrCall (201), MaturityDay (205) |
 | Execution report (`8`) | Rule80A (47), LegRefID (654), PutOrCall (201), MaturityDay (205) |
 
-It also accepts nonempty SymbolSfx (65) strings beyond `CD` and `WI` wherever the field is allowed. Both dictionaries retain required fields, other enum checks and repeating group validation. The gateway does not translate dialects. Confirm the peer accepts the fields you send.
+The extended dictionary also accepts nonempty SymbolSfx (65) strings beyond `CD` and `WI` wherever the field is allowed. In strict mode both dictionaries retain required fields, other enum checks and repeating group validation. Confirm the peer accepts the fields you send.
 
 In NoLegs (555), begin each leg with LegSymbol (600). When both appear, LegCFICode (608) must precede LegSecurityType (609). Reversing them can produce a session Reject (`35=3`) with `371=555` and `373=16` even if the count is correct. Check field order as well as leg count. A gateway BusinessMessageReject (`35=j`) reporting an unsupported application message type points to routing policy.
 

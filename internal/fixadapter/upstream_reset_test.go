@@ -27,6 +27,8 @@ func TestResetCommitFailureBlocksRouting(t *testing.T) {
 	p.retry = true
 	p.store.MessageStore = failedResetStore{p.store.MessageStore}
 	m := framed("A")
+	m.Body.SetInt(98, 0)
+	m.Body.SetInt(108, 30)
 	a.ToAdmin(m, a.Upstream)
 	m.Header.SetInt(34, 1)
 	if err := p.store.Reset(); err != nil {
@@ -38,7 +40,7 @@ func TestResetCommitFailureBlocksRouting(t *testing.T) {
 	m.Header.SetString(49, a.Upstream.TargetCompID)
 	m.Header.SetString(56, a.Upstream.SenderCompID)
 	m.Header.SetString(52, time.Now().UTC().Format("20060102-15:04:05.000"))
-	if err := a.FromAdmin(m, a.Upstream); err != nil {
+	if err := a.FromAdmin(parseAdminFrame(t, m), a.Upstream); err != nil {
 		t.Fatal(err)
 	}
 	a.OnLogon(a.Upstream)

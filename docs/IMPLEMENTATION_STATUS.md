@@ -1,5 +1,7 @@
 # Implementation checkpoint
 
+Both directions now default to [proxy validation](CONFIGURATION.md#application-validation). Application scalar tags and values can pass through without an extended dictionary. Strict mode retains the previous checks. Both modes require a dictionary for message types and repeating groups.
+
 The default upstream policy includes `AB` and `AC`. Existing explicit allowlists are preserved. Both endpoints default to the original FIX 4.4 dictionary. The image also includes an [optional order dictionary](CONFIGURATION.md#orders-and-multileg-options) for additional order, cancel and report fields. The gateway performs no dialect translation.
 
 ## Current state

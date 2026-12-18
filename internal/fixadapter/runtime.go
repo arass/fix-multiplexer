@@ -75,6 +75,10 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 		return nil, errors.New("upstream and downstream must use the same dictionary")
 	}
 	a := &Application{UpstreamDictionary: ud, DownstreamDictionary: dd, MaxMessageBytes: c.Service.MaxMessageBytes, ClientPasswords: make(map[string]string)}
+	if c.Service.ApplicationValidation == "proxy" {
+		a.adminValidator = quickfix.NewValidator(validationSettings(), ud, nil)
+		a.appValidator = proxyValidator{ud}
+	}
 	if a.Username, err = ResolveSecret(c.Upstream.Username); err != nil {
 		return nil, err
 	}

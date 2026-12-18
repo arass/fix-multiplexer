@@ -133,6 +133,9 @@ func TestLogonDiagnostics(t *testing.T) {
 	m.Header.SetString(52, time.Now().UTC().Format("20060102-15:04:05.000"))
 	m.Header.SetInt(34, 71)
 	m.Body.SetString(554, "hidden-secret")
+	m.Body.SetInt(98, 0)
+	m.Body.SetInt(108, 30)
+	m = parseAdminFrame(t, m)
 	if a.FromAdmin(m, id) != nil {
 		t.Fatal("ordinary sequence validation should stay with engine")
 	}
@@ -152,4 +155,13 @@ func TestLogonDiagnostics(t *testing.T) {
 	if strings.Contains(logs.String(), "hidden-secret") || strings.Contains(logs.String(), "SECOND") {
 		t.Fatal("logged FIX data")
 	}
+}
+
+func parseAdminFrame(t *testing.T, m *quickfix.Message) *quickfix.Message {
+	t.Helper()
+	parsed := quickfix.NewMessage()
+	if err := quickfix.ParseMessage(parsed, bytes.NewBuffer(m.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	return parsed
 }
