@@ -27,6 +27,8 @@ type Application struct {
 	upstreamReset                            *upstreamReset
 	upstreamDialFailed                       atomic.Bool
 	downstreamReset                          config.LogonReset
+	transport                                *transport.Pool
+	sendAdmin                                func(quickfix.Messagable, quickfix.SessionID) error
 	clientStores                             map[quickfix.SessionID]*guardedStore
 	UpstreamDictionary, DownstreamDictionary *datadictionary.DataDictionary
 	MaxMessageBytes                          int
@@ -48,6 +50,14 @@ func (a *Application) OnLogon(id quickfix.SessionID) {
 			return
 		}
 	}
+	if s := a.clientStores[id]; s != nil && s.recovery.testID != "" {
+		a.challenge(id, s)
+		return
+	}
+	a.sessionReady(id)
+}
+
+func (a *Application) sessionReady(id quickfix.SessionID) {
 	if a.Stores != nil && (!a.Stores.Healthy() || a.Stores.Connected(id.String(), true) != nil) {
 		_ = a.Registry.Disable(id.String())
 		if a.Observer != nil {
@@ -55,12 +65,22 @@ func (a *Application) OnLogon(id quickfix.SessionID) {
 		}
 		return
 	}
-	_ = a.Registry.SetLoggedOn(id.String(), true)
+	if err := a.Registry.SetLoggedOn(id.String(), true); err != nil {
+		return
+	}
+	if s := a.clientStores[id]; s != nil {
+		s.recovery = clientRecovery{}
+	}
 	if a.Observer != nil {
 		a.Observer.Session(id.String(), id == a.Upstream, true)
 	}
 }
 func (a *Application) OnLogout(id quickfix.SessionID) {
+	if s := a.clientStores[id]; s != nil && s.recovery.testID != "" {
+		s.recovery.stop()
+		s.discardTrial()
+		a.Observer.ClientResetRejected(id.String(), s.clientNumber, "Client reset unconfirmed. Check both stores before resuming")
+	}
 	if id == a.Upstream && a.upstreamReset != nil {
 		if a.upstreamReset.awaiting && !a.upstreamReset.retry && !a.upstreamReset.requested && !a.upstreamDialFailed.Load() {
 			a.Observer.UpstreamFailure(id.String(), "logon", "No successful FIX Logon. Verify session IDs, credentials and sequence state with the counterparty")
@@ -76,7 +96,10 @@ func (a *Application) OnLogout(id quickfix.SessionID) {
 	}
 }
 func (a *Application) ToAdmin(m *quickfix.Message, id quickfix.SessionID) {
-	if id != a.Upstream && a.downstreamReset == "auto" && m.IsMsgTypeOf("5") {
+	if s := a.clientStores[id]; s != nil && m.IsMsgTypeOf("A") && s.recovery.testID != "" {
+		m.Body.SetBool(141, true)
+	}
+	if s := a.clientStores[id]; s != nil && s.recovery.pending.expected != 0 && m.IsMsgTypeOf("5") {
 		// Advice only. Never infer reset permission from free-form text.
 		if reason, _ := m.Body.GetString(58); strings.HasPrefix(reason, "MsgSeqNum too low, expecting ") {
 			m.Body.SetString(58, reason+". "+resetHint)
@@ -112,8 +135,21 @@ func (a *Application) ToApp(m *quickfix.Message, id quickfix.SessionID) error {
 	return nil
 }
 func (a *Application) FromAdmin(m *quickfix.Message, id quickfix.SessionID) quickfix.MessageRejectError {
+	store := a.clientStores[id]
+	var previous lowLogon
+	if store != nil {
+		previous, store.recovery.pending = store.recovery.pending, lowLogon{}
+	}
+	if store != nil && m.IsMsgTypeOf("A") && !store.recovery.waiting {
+		// Acceptor failures before OnLogon need not produce OnLogout.
+		store.discardTrial()
+		store.recovery.testID = ""
+	}
 	if len(m.Bytes()) > a.MaxMessageBytes {
 		return quickfix.NewMessageRejectError("gateway: message exceeds limit", 5, nil)
+	}
+	if store != nil && store.recovery.waiting {
+		return a.confirmClientReset(m, id, store)
 	}
 	if m.IsMsgTypeOf("A") && a.Stores != nil && !a.Stores.CanUse(id.String()) {
 		return quickfix.RejectLogon{Text: "gateway: store unavailable or session retired"}
@@ -136,12 +172,9 @@ func (a *Application) FromAdmin(m *quickfix.Message, id quickfix.SessionID) quic
 	if !ok || !s.Enabled {
 		return quickfix.RejectLogon{Text: "gateway: client not authorized"}
 	}
-	store := a.clientStores[id]
 	var clientNumber int
 	if store != nil {
 		clientNumber = store.clientNumber
-		// Failed acceptor handshakes may have no OnLogout callback.
-		store.discardTrial()
 	}
 	if expected := a.ClientPasswords[id.String()]; expected != "" {
 		actual, err := m.Body.GetString(554)
@@ -152,7 +185,7 @@ func (a *Application) FromAdmin(m *quickfix.Message, id quickfix.SessionID) quic
 			return quickfix.RejectLogon{Text: "gateway: authentication failed"}
 		}
 	}
-	if reason := a.clientLogon(m, id, store, s.LoggedOn); reason != "" {
+	if reason := a.clientLogon(m, id, store, s.LoggedOn, previous); reason != "" {
 		if a.Observer != nil {
 			a.Observer.ClientResetRejected(id.String(), clientNumber, reason)
 		}
@@ -200,6 +233,9 @@ func (n upstreamRejectNotice) Clone() (gateway.Message, error) {
 	return &Message{out: m}, nil
 }
 func (a *Application) FromApp(m *quickfix.Message, id quickfix.SessionID) quickfix.MessageRejectError {
+	if s := a.clientStores[id]; s != nil && s.recovery.testID != "" {
+		return reject(m, "gateway: reset not confirmed, submission not forwarded", 4)
+	}
 	if a.Stores != nil && !a.Stores.Healthy() {
 		return reject(m, "gateway: durable store unhealthy", 4)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fix-multiplexer/internal/observability"
@@ -22,9 +23,11 @@ type guardedStore struct {
 	mu              sync.Mutex
 	lifecycleReset  bool
 	observer        *observability.Recorder
-	trial           quickfix.MessageStore // transient reset Logon only, protected by mu
-	clientNumber    int                   // one-based position in downstream.clients, zero for upstream
-	lastClientReset time.Time             // accessed only by this session's serialized Logon callbacks
+	trial           quickfix.MessageStore // provisional handshake, protected by mu
+	recovery        clientRecovery
+	connection      atomic.Uint64
+	clientNumber    int       // one-based position in downstream.clients, zero for upstream
+	lastClientReset time.Time // accessed only by this session's serialized Logon callbacks
 }
 
 func (s *guardedStore) startTrial() bool {
@@ -77,6 +80,14 @@ func (s *guardedStore) SaveMessageAndIncrNextSenderMsgSeqNum(n int, b []byte) er
 	if err != nil {
 		return err
 	}
+	// A peer that ignores the challenge must not latch a gateway-wide disk
+	// failure. Keep this bounded exchange entirely in the provisional store.
+	s.mu.Lock()
+	if offer, ok := s.trial.(*offerStore); ok {
+		defer s.mu.Unlock()
+		return offer.save(n, stored, resetLogon)
+	}
+	s.mu.Unlock()
 	return s.write(int64(len(stored)+160), func() error {
 		if s.trial != nil {
 			// Only a single sanitized Logon may ever be staged.
@@ -132,6 +143,12 @@ func (s *guardedStore) IncrNextSenderMsgSeqNum() error {
 	return s.write(32, s.MessageStore.IncrNextSenderMsgSeqNum)
 }
 func (s *guardedStore) IncrNextTargetMsgSeqNum() error {
+	s.mu.Lock()
+	if offer, ok := s.trial.(*offerStore); ok {
+		defer s.mu.Unlock()
+		return offer.consumeLogon()
+	}
+	s.mu.Unlock()
 	return s.write(32, s.MessageStore.IncrNextTargetMsgSeqNum)
 }
 func (s *guardedStore) SetNextSenderMsgSeqNum(n int) error {

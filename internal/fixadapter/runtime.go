@@ -165,6 +165,8 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 		return nil, err
 	}
 	a.downstreamReset = c.Downstream.ResetOnLogon
+	a.transport = r.Transport
+	a.sendAdmin = quickfix.SendToTarget
 	a.clientStores = make(map[quickfix.SessionID]*guardedStore)
 	downstreamStores := trackingFactory{
 		base: file.NewStoreFactory(d), stores: &r.stores, manager: r.Stores, window: c.Retention.DownstreamWindow,
@@ -212,7 +214,7 @@ func (r *Runtime) Start() error {
 		}
 		return r.Transport.Wrap(l), nil
 	})
-	r.acceptor.SetConnectionValidator(connectionValidator{pool: r.Transport, allowedIPs: r.clientIPs, observer: r.Observer})
+	r.acceptor.SetConnectionValidator(connectionValidator{pool: r.Transport, allowedIPs: r.clientIPs, observer: r.Observer, stores: r.Application.clientStores})
 	if err := r.acceptor.Start(); err != nil {
 		r.cleanup(false)
 		r.stopped = true

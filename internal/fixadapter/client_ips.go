@@ -12,6 +12,7 @@ import (
 
 type connectionValidator struct {
 	pool       *transport.Pool
+	stores     map[quickfix.SessionID]*guardedStore
 	allowedIPs map[string][]netip.Prefix
 	observer   *observability.Recorder
 }
@@ -42,5 +43,13 @@ func (v connectionValidator) Validate(c net.Conn, id quickfix.SessionID) error {
 			return errors.New("gateway: source IP not allowed")
 		}
 	}
-	return v.pool.Bind(id.String(), c)
+	if err := v.pool.Bind(id.String(), c); err != nil {
+		return err
+	}
+	// Count even a bound connection that fails dictionary validation before
+	// FromAdmin. It must break a pair of consecutive low Logons.
+	if s := v.stores[id]; s != nil {
+		s.connection.Add(1)
+	}
+	return nil
 }

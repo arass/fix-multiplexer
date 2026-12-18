@@ -128,6 +128,9 @@ func TestLogonDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := framed("A")
+	m.Header.SetString(49, id.TargetCompID)
+	m.Header.SetString(56, id.SenderCompID)
+	m.Header.SetString(52, time.Now().UTC().Format("20060102-15:04:05.000"))
 	m.Header.SetInt(34, 71)
 	m.Body.SetString(554, "hidden-secret")
 	if a.FromAdmin(m, id) != nil {

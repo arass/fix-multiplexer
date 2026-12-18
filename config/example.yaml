@@ -56,13 +56,18 @@ upstream:
 downstream:
   fix_version: FIX.4.4
   # reset_on_logon: auto
-  #   auto (default)  Recover normally unless a client explicitly requests
-  #                   a fresh session on connection with 141=Y and 34=1.
-  #   false           Decline online reset requests. Keep normal FIX recovery.
+  #   auto (default)  Recover normally. Accept a client reset (141=Y, 34=1).
+  #                   If two consecutive valid Logons within 5 minutes have
+  #                   low sequence numbers and omit 141, offer a reset once.
+  #                   The client must echo a TestRequest in a Heartbeat at
+  #                   sequence 1 within 5 seconds before routing resumes.
+  #                   Sending 141=N opts out of the offer for that Logon.
+  #   false           Decline online resets and never offer one. Use this
+  #                   if the client must retain its previous replay history.
   #   true            Require 141=Y and 34=1 on every client Logon.
-  # Applies independently to every enabled client, including read-only clients.
-  # A reset ends that client's previous replay history. A low number alone
-  # never resets it. For a one-time reset, request it once from the client.
+  # Applies independently to each client, including read-only clients.
+  # A reset ends that client's previous replay history. Some clients clear
+  # their store as soon as they receive a reset, even if verification fails.
   listen: 127.0.0.1:9879 # local by default; network addresses require client passwords
   target_comp_id: MULTIPLEXER # each client's TargetCompID
   # Optional TLS: enable it and provide your certificate and private key.

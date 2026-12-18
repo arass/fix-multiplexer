@@ -20,8 +20,8 @@ Check `docker logs --since 15m fix-multiplexer` on the gateway. Use `side` and t
 
 | Log event | Interpretation and next step |
 |---|---|
-| `authentication_failed` | A downstream client failed the password check. Verify its tag 554 against that client's secret. This says nothing about upstream credentials. |
-| `logon_sequence_too_low` | Compare `expected` at the gateway with `received` from the peer. For example, if the gateway expected 2818 and the client sent 71, restore the client store or agree on a [one-time reset](CONFIGURATION.md#downstream-sequence-resets). Repeated low Logons cannot authorize a reset. |
+| `authentication_failed` | A downstream client failed the password check. Tag 554 must contain the secret value. An environment variable name in YAML tells the gateway where to look up that value. This says nothing about upstream credentials. |
+| `logon_sequence_too_low` | Compare `expected` at the gateway with `received` from the peer. For example, if the gateway expected 2818 and the client sent 71, restore its store before retrying to preserve replay. Otherwise the next low client Logon may trigger the [automatic reset offer](CONFIGURATION.md#downstream-sequence-resets). |
 | `downstream_reset_rejected` / `downstream_reset` | Check the policy and the fresh Logon request for a rejection. A reset event means the previous client history was cleared. Verify the client received the reply. |
 | `upstream_connection_failed` | For `stage=transport`, check reachability, source IP restrictions and TLS. For `stage=logon`, the FIX handshake did not complete. Check session IDs, sequence state and credentials with the counterparty. A disconnect alone does not identify the cause. |
 | `session` | Look for `side=upstream` with `logged_on=true` and check for a subsequent disconnect. Check `/ready` for current routing readiness. Docker health alone only checks liveness. |

@@ -36,7 +36,7 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `upstream.tls_enabled`, `downstream.tls_enabled` | `false`; opt in separately for each boundary. |
 | `upstream.tls.*`, `downstream.tls.*` | `ca_file`, `cert_file`, `key_file`, `server_name` unset; `require_client_cert` false. Downstream TLS needs a certificate and key; downstream client-certificate verification needs a CA. |
 | `downstream.listen`, `downstream.target_comp_id` | Required literal IP:port and gateway identity for downstream sessions. |
-| `downstream.reset_on_logon` | Defaults to `auto` for all clients. Set `false` to decline client resets or `true` to require them. See [downstream sequence resets](#downstream-sequence-resets). |
+| `downstream.reset_on_logon` | Defaults to `auto` for all clients, including a gateway reset offer after repeated low Logons. Set `false` to disable online resets or `true` to require client requests. See [downstream sequence resets](#downstream-sequence-resets). |
 | `downstream.clients` | Required list of 1–128 distinct client entries. |
 | `downstream.clients[].sender_comp_id` | Required client FIX identity. |
 | `downstream.clients[].disabled`, `read_only` | Both false; disable the client or prohibit its submissions. |
@@ -79,15 +79,22 @@ If either logout or disconnect reset is enabled, an omitted `reset_on_logon` def
 
 ## Downstream sequence resets
 
-Existing gateway configurations default to `downstream.reset_on_logon: auto`. This applies separately to every enabled client, including read-only subscribers. The client initiates the [FIX reset handshake](https://www.fixtrading.org/wp-content/uploads/download-manager-files/FIX_Session_Layer_June_2020.pdf#page=25). The gateway never forwards it to other clients or upstream.
+Existing gateway configurations default to `downstream.reset_on_logon: auto`. This applies separately to every enabled client, including read-only subscribers. The client always opens the connection and sends the first Logon. The gateway never forwards a reset to other clients or upstream. **Before upgrading**, set this option to `false` if a client must retain its previous replay history or cannot safely handle an unsolicited reset.
 
 | Value | What the gateway accepts on a new connection |
 |---|---|
-| `auto` | Ordinary Logon with normal FIX recovery, or a fresh client reset Logon with `141=Y` and `34=1`. |
+| `auto` | Ordinary FIX recovery, a client reset request, or one gateway offer after two consecutive low Logons without tag 141. |
 | `false` | Ordinary Logon only. Use this to retain the previous policy of declining online resets. |
 | `true` | Require a fresh reset request on every Logon. Configure clients to request one before enabling this mode. |
 
-For a low sequence number, restore the client's original store to retain replay. If the peers agree to abandon prior history, have the client send a **one-time** reset Logon. The gateway validates the session and configured credentials, resets only that client's store when persisting its acknowledgement, and replies with `141=Y` and `34=1`. Both sides continue at 2. A mismatch alone, Logout or a network interruption never triggers a downstream reset. The upstream lifecycle switches have no downstream effect.
+**Client request.** For the [standard FIX reset handshake](https://www.fixtrading.org/wp-content/uploads/download-manager-files/FIX_Session_Layer_June_2020.pdf#page=25), the client sends a fresh Logon with `141=Y` and `34=1`. The gateway checks the session and configured credentials, resets only that client's store when persisting its acknowledgement, and replies with the same flags. Both sides continue at 2.
+
+**Gateway offer in auto mode.** This is a compatibility feature tested with QuickFIX/Go v0.9.12 and QuickFIX/J 2.3.2. Check other clients before depending on it.
+
+1. The gateway rejects the first low Logon with the expected and received numbers. Restore the original client store before reconnecting if you need replay.
+2. If the next bound connection within five minutes also sends a low Logon against the same expected number, the gateway replies with `141=Y` and `34=1`. Both requests must pass the configured access checks, omit 141, be fresh and have increasing sending times. A corrected sequence, explicit `141=N`, failed password check or intervening invalid bound connection breaks the pair. A higher sequence follows ordinary FIX gap recovery.
+3. The gateway keeps its old history and pauses routing for this client. It sends a TestRequest at sequence 2. The client's first message after reset must be a fresh Heartbeat at sequence 1 echoing the TestReqID within five seconds. Only then does the gateway replace that client's store and enable routing. The client's next outbound number is 2 and the gateway's is 3. Wait for this exchange before submitting orders.
+4. A failed offer keeps the gateway's previous history. The client may already have erased its own. Verify both sides before resuming. Another automatic offer requires a successful ordinary or client-requested Logon, or a process restart. Success clears retry state. Restart discards pending retries. Upstream policy is independent.
 
 Each accepted reset ends replay of that client's previous session. Reconcile missing reports or uncertain orders separately. If the reply is lost or a disk failure interrupts reset, verify both peers' state before resuming. Active sessions cannot be reset in place. Retired stores still require [offline maintenance](OPERATIONS.md). On passwordless loopback sessions any local process using that client's identity can request the reset. Use individual passwords, transport protection and trusted clients, or disable online resets.
 

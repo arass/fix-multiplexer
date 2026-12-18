@@ -59,7 +59,7 @@ func (p *upstreamReset) incoming(m *quickfix.Message, id quickfix.SessionID) qui
 }
 
 func (p *upstreamReset) loggedOn() error {
-	p.awaiting, p.attempted = false, false
+	p.awaiting = false
 	if p.auto && p.requested {
 		// The engine accepted the reply and will advance the target counter
 		// after OnLogon. Commit the sanitized Logon before routing is enabled.
@@ -82,7 +82,7 @@ func (p *upstreamReset) loggedOn() error {
 			return err
 		}
 	}
-	p.requested = false
+	p.retry, p.attempted, p.requested = false, false, false
 	return nil
 }
 

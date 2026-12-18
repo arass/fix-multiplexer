@@ -314,8 +314,35 @@ public final class Interop {
             send(report("after-return"), VENUE);
             Map<String, Integer> next = verifyReports("after-return");
             for (String name : CLIENTS) check(next.get(name) > initial.get(name), "reconnect reset sequences");
+            stage = "automatic recovery of one stale client";
+            initiator.stop();
+            for (int i = 0; i < 3; i++) receive(logouts);
+            awaitLiveSessions(1);
+            FileStoreFactory saved = new FileStoreFactory(clientSettings);
+            MessageStoreFactory staleClient = id -> {
+                MessageStore clientStore = saved.create(id);
+                if (id.equals(client("DEV_A"))) {
+                    try {
+                        clientStore.setNextSenderMsgSeqNum(1);
+                    } catch (java.io.IOException e) {
+                        throw new IllegalStateException("cannot seed stale client", e);
+                    }
+                }
+                return clientStore;
+            };
+            initiator = new SocketInitiator(app, staleClient, clientSettings, quietLogs, new DefaultMessageFactory());
+            initiator.start();
+            for (int i = 0; i < 3; i++) receive(logons);
+            awaitLiveSessions(4);
+            send(order("after-auto-reset"), client("DEV_A"));
+            check(receive(orders).message.getString(11).equals("after-auto-reset"), "client did not resume submissions");
+            send(report("after-auto-reset"), VENUE);
+            Map<String, Integer> recovered = verifyReports("after-auto-reset");
+            check(recovered.get("DEV_A") == 3, "expected reset Logon, TestRequest, report");
+            for (String name : List.of("DEV_B", "QA_1"))
+                check(recovered.get(name) > next.get(name), "another client was reset");
             check(failure.get() == null, "fixture failure");
-            System.out.println("PASS: QuickFIX/J 2.3.2, 3 clients/1 upstream, groups/custom fields, admin isolation, independent resends, persisted reconnect and live-only delivery");
+            System.out.println("PASS: QuickFIX/J 2.3.2, 3 clients/1 upstream, groups/custom fields, admin isolation, independent resends, persisted reconnect, live-only delivery and automatic client recovery");
         } catch (Throwable e) {
             String detail = e instanceof FieldNotFound ? e.getMessage().replaceAll("[^0-9]", "") : "";
             System.err.println("FAIL: QuickFIX/J interoperability stage=" + stage + " kind=" + e.getClass().getSimpleName() + " tag=" + detail);

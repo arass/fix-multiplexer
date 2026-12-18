@@ -5,7 +5,42 @@ import (
 	"net"
 	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func TestHandshakeTimeoutIsPerConnection(t *testing.T) {
+	p := New(2, 4096, nil)
+	defer p.CloseAll()
+	if p.CloseAfter("missing", time.Second) != nil {
+		t.Fatal("timer without a socket")
+	}
+	bind := func(id string) net.Conn {
+		a, b := net.Pipe()
+		t.Cleanup(func() { b.Close() })
+		c, err := p.Add(a)
+		if err != nil || p.Bind(id, c) != nil {
+			t.Fatal("binding", err)
+		}
+		return b
+	}
+	a := bind("A")
+	bind("B")
+	if !p.CloseAfter("B", time.Hour).Stop() {
+		t.Fatal("cannot cancel timer")
+	}
+	if err := a.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	p.CloseAfter("A", 0)
+	if _, err := a.Read(make([]byte, 1)); err == nil {
+		t.Fatal("timed out session still open")
+	} else if e, ok := err.(net.Error); ok && e.Timeout() {
+		t.Fatal(err)
+	}
+	if p.Rejected.Load() != 0 {
+		t.Fatal("timeout counted as resource failure")
+	}
+}
 
 func TestBoundsAndDuplicateConnections(t *testing.T) {
 	var failed atomic.Int64

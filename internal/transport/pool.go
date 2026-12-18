@@ -80,6 +80,18 @@ func (p *Pool) Consume(id string, n int) {
 		}
 	}
 }
+
+// CloseAfter bounds a handshake on the currently bound socket. A late timer
+// can never close a subsequent connection using the same session ID.
+func (p *Pool) CloseAfter(id string, timeout time.Duration) *time.Timer {
+	p.mu.Lock()
+	conn := p.bindings[id]
+	p.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	return time.AfterFunc(timeout, func() { _ = conn.Close() })
+}
 func (p *Pool) CloseAll() {
 	p.mu.Lock()
 	p.closed = true
