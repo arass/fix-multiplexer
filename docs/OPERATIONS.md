@@ -2,7 +2,7 @@
 
 The gateway requires mutually trusted participants. The management listener requires loopback. A non-loopback downstream FIX listener requires a password for every enabled client; TLS is optional and the example remains loopback-only. Without TLS, FIX passwords and messages are exposed to the network path; use an encrypted VPN and restrict access. By default, logged-on clients see globally allowed upstream broadcasts; optional per-client filters narrow delivery by message type, not order ownership. Local engine acceptance is not venue acceptance, and no exactly-once guarantee is made.
 
-For network access use an encrypted VPN restricted to trusted developers and a distinct strong FIX Logon password per client. If TLS is enabled, provision a server certificate clients verify. SenderCompID identifies the session; tag 554 is checked against that client's password. A separate tag 553 is not currently checked. No per-IP authentication rate limiting is implemented, and security review is incomplete. Generic engine-error and failed-password logs share a global limit of one per second; the next emitted error includes the combined `suppressed_errors` count. Their separate metrics count every event. Other log types are not rate-limited. Set log retention and storage limits in the log collector. Docker port publication and the listener bind address must both be configured for the intended network; keep management private.
+For network access use an encrypted VPN restricted to trusted developers and a distinct strong FIX Logon password per client. If TLS is enabled, provision a server certificate clients verify. SenderCompID identifies the session. The gateway checks tag 554 against that client's password. It does not check a separate tag 553. No per-IP authentication rate limiting is implemented, and security review is incomplete. Generic engine errors, failed passwords and rejected downstream reset requests share a global log limit of one per second. The next emitted error includes the combined `suppressed_errors` count. Engine and password failure counters still count every occurrence. IP denials have a separate limit. Set retention and storage limits in the log collector. Configure both Docker port publication and the listener bind address for the intended network. Keep management private.
 
 ## Start and verify
 
@@ -13,6 +13,20 @@ go run ./cmd/fix-multiplexer -config config/example.yaml
 ```
 
 The demo uses synthetic data and temporary stores. The daemon uses configured durable stores. Default MsgTypes toward upstream: D, F, G, H, V, x; downstream defaults are 8, 9, j, W, X, Y, y, as listed in the example. `fanout.deny_message_types` overrides both the downstream-to-upstream and upstream-to-downstream allowlists; administrative types cannot enter either application path. Unsupported or read-only downstream submissions receive a gateway BusinessMessageReject. Upstream types outside fanout policy are counted as drops. See the [example configuration](../config/example.yaml) for client-specific settings.
+
+## Diagnosing a failed Logon
+
+Check `docker logs --since 15m fix-multiplexer` on the gateway. Use `side` and the hashed `session` to separate the upstream and downstream connections. For a downstream failure, `client_number` is the one-based position in `downstream.clients`, counting disabled entries. Compare against the configuration loaded at startup.
+
+| Log event | Interpretation and next step |
+|---|---|
+| `authentication_failed` | A downstream client failed the password check. Verify its tag 554 against that client's secret. This says nothing about upstream credentials. |
+| `logon_sequence_too_low` | Compare `expected` at the gateway with `received` from the peer. For example, if the gateway expected 2818 and the client sent 71, restore the client store or agree on a [one-time reset](CONFIGURATION.md#downstream-sequence-resets). Repeated low Logons cannot authorize a reset. |
+| `downstream_reset_rejected` / `downstream_reset` | Check the policy and the fresh Logon request for a rejection. A reset event means the previous client history was cleared. Verify the client received the reply. |
+| `upstream_connection_failed` | For `stage=transport`, check reachability, source IP restrictions and TLS. For `stage=logon`, the FIX handshake did not complete. Check session IDs, sequence state and credentials with the counterparty. A disconnect alone does not identify the cause. |
+| `session` | Look for `side=upstream` with `logged_on=true` and check for a subsequent disconnect. Check `/ready` for current routing readiness. Docker health alone only checks liveness. |
+
+Avoid sharing raw FIX logs. Logon frames can contain plaintext credentials. A rejected password does not reset the store. QuickFIX/Go can still consume sequence numbers while rejecting a Logon, so check current numbers again after correcting credentials.
 
 ## Recovery and eight-hour history
 

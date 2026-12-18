@@ -32,7 +32,7 @@ File output coverage must include omitted/empty receive lists, global deny prece
 | U18 | Cleanup | Fake clock: idle >= TTL and disconnected cleaned, active or younger untouched; dry-run no deletes; disable and delete idempotent; cleanup audit events emitted. |
 | U19 | Storage failure | Corrupt/unwritable/full store produces safe error/not-ready or session disablement; never silently discards replay data; restart/error path explicit. |
 | U20 | Lifecycle | Graceful shutdown drains or fails bounded pending work explicitly, logs out sessions when feasible, closes stores and stops listeners; repeated shutdown safe. |
-| U21 | Reset | Session reset requires deliberate handshake/policy after prune; invalid preserved-state/new-state mix rejected. |
+| U21 | Reset | Verify automatic, disabled and required downstream resets. Reject stale, repeated, misaddressed, unauthorized and active-session requests. Preserve history on ordinary mismatches. Verify provisional storage, commit failure and secret-free diagnostics. Retired sessions still require offline recovery. |
 | U22 | Recovery adapter | Valid inbound application messages with PossDup are forwarded; outbound replay callbacks never initiate new routing; no application-level deduplication or exactly-once guarantee. |
 
 ## Integration tests: real sockets, self-hosted mock FIX peers
@@ -54,7 +54,7 @@ File subscribers must capture while no downstream clients are logged on. A genui
 | I10a | Source IP | Local TCP connections with and without TLS: allowed source still requires the correct password, mismatched/empty IP lists close the socket before Logon and emit the expected diagnostic/counter. Allowed IP policy survives real FIX reconnect and gateway restart with independent replay. Tests use loopback peers, not public hosts. |
 | I11 | Upstream session Reject | A new gateway diagnostic notice reaches each logged-on downstream session even if ordinary `j` fanout is disabled; upstream sequence references never appear as downstream RefSeqNum. |
 | I11a | Limits | Large frame, too many sessions, saturated queue/slow consumer trigger documented safe behavior; healthy other sessions continue. |
-| I12 | Clock and schedules | FIX session daily rollover / reset flag combinations follow documented policies; stale pruned session cannot silently reattach with conflicting seq numbers. |
+| I12 | Clock and schedules | Verify the default downstream policy with a low Logon, wrong password, explicit reset and sequence 2 on both sides. Preserve other sessions. FIX session daily rollover / reset flag combinations follow documented policies. A pruned session cannot silently reattach with conflicting seq numbers. |
 | I13 | Data fidelity | Grouped message and custom extension tag survive forwarding and all recipients; verify with independent FIX peer parser. |
 | I14 | Operational | Graceful SIGTERM, restart, readiness/metrics/health behavior; no leaked sockets/threads/goroutines. |
 | I15 | Isolation | No cross-client transport/session sequence leakage; no upstream credentials in logs. |

@@ -41,8 +41,35 @@ func Label(id string) string {
 func (r *Recorder) Application(direction, id, typ string, sequence int, outcome string) {
 	r.log.Info("application", "direction", direction, "session", Label(id), "msg_type", typ, "sequence", sequence, "outcome", outcome)
 }
-func (r *Recorder) Session(id string, loggedOn bool) {
-	r.log.Info("session", "session", Label(id), "logged_on", loggedOn)
+func (r *Recorder) Session(id string, upstream, loggedOn bool) {
+	side := "downstream"
+	if upstream {
+		side = "upstream"
+	}
+	r.log.Info("session", "side", side, "session", Label(id), "logged_on", loggedOn)
+}
+
+func (r *Recorder) SequenceMismatch(id string, clientNumber, expected, received int, action string) {
+	if clientNumber > 0 {
+		r.log.Warn("logon_sequence_too_low", "side", "downstream", "client_number", clientNumber,
+			"session", Label(id), "expected", expected, "received", received, "action", action)
+		return
+	}
+	r.log.Warn("logon_sequence_too_low", "side", "upstream", "session", Label(id),
+		"expected", expected, "received", received, "action", action)
+}
+
+func (r *Recorder) UpstreamFailure(id, stage, action string) {
+	r.log.Warn("upstream_connection_failed", "side", "upstream", "session", Label(id), "stage", stage, "action", action)
+}
+
+func (r *Recorder) ClientReset(id string, clientNumber int) {
+	r.log.Warn("downstream_reset", "side", "downstream", "session", Label(id), "client_number", clientNumber,
+		"detail", "Previous replay history cleared for this session")
+}
+
+func (r *Recorder) ClientResetRejected(id string, clientNumber int, reason string) {
+	r.errorEvent("downstream_reset_rejected", id, reason, "side", "downstream", "client_number", clientNumber)
 }
 func (r *Recorder) EngineError(id string) {
 	r.EngineErrors.Add(1)
@@ -52,9 +79,10 @@ func (r *Recorder) EngineError(id string) {
 	}
 	r.errorEvent("engine_error", id, "suppressed to protect FIX content")
 }
-func (r *Recorder) AuthenticationFailure(id string) {
+func (r *Recorder) AuthenticationFailure(id string, clientNumber int) {
 	r.AuthFailures.Add(1)
-	r.errorEvent("authentication_failed", id, "invalid credentials")
+	r.errorEvent("authentication_failed", id, "invalid credentials", "side", "downstream", "client_number", clientNumber,
+		"action", "Check this client's configured password against Logon tag 554")
 }
 
 // IPDenied logs only an OS-observed IP and hashed session identity. Its separate
@@ -77,7 +105,7 @@ func (r *Recorder) IPDenied(id string, source netip.Addr) {
 	r.suppressedIPDenials = 0
 	r.lastIPLog = now
 }
-func (r *Recorder) errorEvent(event, id, detail string) {
+func (r *Recorder) errorEvent(event, id, detail string, fields ...any) {
 	// Bound unauthenticated error-log floods while keeping every event in its
 	// metric. Summarize suppressed events on the next emitted error.
 	r.errorMu.Lock()
@@ -90,7 +118,7 @@ func (r *Recorder) errorEvent(event, id, detail string) {
 	suppressed := r.suppressedErrors
 	r.suppressedErrors = 0
 	r.lastErrorLog = now
-	r.log.Error(event, "session", Label(id), "detail", detail, "suppressed_errors", suppressed)
+	r.log.Error(event, append([]any{"session", Label(id), "detail", detail, "suppressed_errors", suppressed}, fields...)...)
 }
 func (r *Recorder) Operational(outcome string) { r.log.Info("gateway", "outcome", outcome) }
 

@@ -24,14 +24,9 @@ func (p *upstreamReset) outgoing(m *quickfix.Message) {
 		p.retry, p.attempted = false, true
 		// QuickFIX/Go calls Reset before sending 141=Y. Give it a temporary
 		// store for that Logon so a rejected attempt preserves durable history.
-		trial, err := quickfix.NewMemoryStoreFactory().Create(quickfix.SessionID{})
-		if err != nil {
-			p.store.manager.Fail()
+		if !p.store.startTrial() {
 			return
 		}
-		p.store.mu.Lock()
-		p.store.trial = trial
-		p.store.mu.Unlock()
 		m.Body.SetBool(141, true)
 		p.observer.Operational("upstream automatic reset requested")
 	}
@@ -41,21 +36,15 @@ func (p *upstreamReset) outgoing(m *quickfix.Message) {
 func (p *upstreamReset) incoming(m *quickfix.Message, id quickfix.SessionID) quickfix.MessageRejectError {
 	reset, _ := m.Body.GetBool(141)
 	if !reset && !p.requested {
+		if p.awaiting {
+			seq, err := m.Header.GetInt(34)
+			if expected := p.store.NextTargetMsgSeqNum(); err == nil && seq < expected {
+				p.observer.SequenceMismatch(id.String(), 0, expected, seq, "Check sequence state with the counterparty before resetting")
+			}
+		}
 		return nil
 	}
-	// FromAdmin runs before QuickFIX/Go checks identity, time and sequence.
-	// Do not arm a retry from an in-session, stale or misaddressed Logon.
-	begin, _ := m.Header.GetString(8)
-	sender, _ := m.Header.GetString(49)
-	target, _ := m.Header.GetString(56)
-	seq, _ := m.Header.GetInt(34)
-	stamp, err := m.Header.GetTime(52)
-	age := p.now().Sub(stamp)
-	dup, dupErr := m.Header.GetBool(43)
-	if reset && p.awaiting && seq == 1 && m.IsMsgTypeOf("A") &&
-		begin == id.BeginString && sender == id.TargetCompID && target == id.SenderCompID &&
-		err == nil && age > -120*time.Second && age < 120*time.Second && !m.Header.Has(122) &&
-		(!m.Header.Has(43) || (dupErr == nil && !dup)) {
+	if reset && p.awaiting && validResetLogon(m, id, p.now()) {
 		if p.requested {
 			return nil
 		}
@@ -99,9 +88,7 @@ func (p *upstreamReset) loggedOn() error {
 
 func (p *upstreamReset) disconnected() {
 	if p.auto && p.requested {
-		p.store.mu.Lock()
-		p.store.trial = nil
-		p.store.mu.Unlock()
+		p.store.discardTrial()
 		p.observer.Operational("upstream automatic reset unconfirmed, verify peer state before relying on recovery")
 	}
 	p.awaiting, p.requested = false, false

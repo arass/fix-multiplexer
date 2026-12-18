@@ -82,6 +82,7 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 		return nil, err
 	}
 	ids := make(map[string]quickfix.SessionID)
+	clientNumbers := make(map[quickfix.SessionID]int)
 	enabled := make(map[string]bool)
 	policies := make(map[string]gateway.ClientPolicy)
 	clientIPs := make(map[string][]netip.Prefix)
@@ -92,8 +93,9 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 		enabled[id.String()] = true
 	}
 	for id := range d.SessionSettings() {
-		for _, cl := range c.Downstream.Clients {
+		for i, cl := range c.Downstream.Clients {
 			if id.TargetCompID == cl.Sender {
+				clientNumbers[id] = i + 1
 				policies[id.String()] = gateway.ClientPolicy{ReadOnly: cl.ReadOnly, ReceiveTypes: cl.ReceiveMessageTypes}
 				enabled[id.String()] = !cl.Disabled
 				password, e := ResolveSecret(cl.Password)
@@ -162,9 +164,18 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 	if err = r.openFileOutputs(c); err != nil {
 		return nil, err
 	}
-	r.acceptor, err = quickfix.NewAcceptor(a, trackingFactory{base: file.NewStoreFactory(d), stores: &r.stores, manager: r.Stores, window: c.Retention.DownstreamWindow}, d, logFactory{recorder: r.Observer, pool: r.Transport, pending: r.Pending})
+	a.downstreamReset = c.Downstream.ResetOnLogon
+	a.clientStores = make(map[quickfix.SessionID]*guardedStore)
+	downstreamStores := trackingFactory{
+		base: file.NewStoreFactory(d), stores: &r.stores, manager: r.Stores, window: c.Retention.DownstreamWindow,
+		clientStores: a.clientStores, observer: r.Observer,
+	}
+	r.acceptor, err = quickfix.NewAcceptor(a, downstreamStores, d, logFactory{recorder: r.Observer, pool: r.Transport, pending: r.Pending})
 	if err != nil {
 		return nil, errors.New("cannot initialize downstream FIX sessions")
+	}
+	for id, store := range a.clientStores {
+		store.clientNumber = clientNumbers[id]
 	}
 	a.upstreamReset = &upstreamReset{auto: c.Upstream.ResetOnLogon == "auto", observer: r.Observer, now: time.Now}
 	upstreamStores := trackingFactory{
@@ -283,6 +294,8 @@ func (r *Runtime) cleanup(started bool) error {
 }
 
 type trackingFactory struct {
+	clientStores   map[quickfix.SessionID]*guardedStore
+	observer       *observability.Recorder
 	reset          *upstreamReset
 	lifecycleReset bool
 	base           quickfix.MessageStoreFactory
@@ -304,6 +317,9 @@ func (f trackingFactory) Create(id quickfix.SessionID) (quickfix.MessageStore, e
 			f.reset.store = guard
 			guard.lifecycleReset = f.lifecycleReset
 			guard.observer = f.reset.observer
+		} else if f.clientStores != nil {
+			f.clientStores[id] = guard
+			guard.observer = f.observer
 		}
 		s = guard
 		*f.stores = append(*f.stores, s)

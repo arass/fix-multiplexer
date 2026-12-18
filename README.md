@@ -9,6 +9,8 @@ Multiple FIX clients         ──>  FIX Multiplexer  ──>  One FIX counterp
 
 Each client has its own FIX session, sequence numbers and resend history. The gateway forwards permitted application messages upstream and fans out permitted messages to connected clients. FIX session administration stays independent on each side. No order ownership database or `ClOrdID` rewriting is used.
 
+Both sides default to normal recovery with explicit reset handshakes. If a client has lost its sequence state, see [downstream reset options](docs/CONFIGURATION.md#downstream-sequence-resets) and [Logon diagnostics](docs/OPERATIONS.md#diagnosing-a-failed-logon) before abandoning replay history.
+
 - Share one counterparty session across applications, developers or test harnesses.
 - Configure message types globally and per client. A read-only subscriber cannot submit application messages upstream.
 - Receive a best-effort Drop Copy-style feed of messages actually supplied by the counterparty. This is not a venue-wide feed or authoritative audit trail.

@@ -43,6 +43,7 @@ A single upstream worker serializes application submissions; each downstream ses
 | All connections healthy | Best-effort upstream forwarding and live fanout; engine uses independent sequence streams. |
 | Client disconnected | **No offline fanout queue**. Messages received while offline are not stored/delivered for that client. Other live clients unaffected. |
 | Client reconnects after previously sent message lost in transit | Its FIX session can resend messages already persisted/assigned to its own outgoing sequence stream. |
+| Client requests a fresh session | By default a validated reset Logon at sequence 1 ends only that client's old replay history. Ordinary mismatches retain recovery. See [reset options](CONFIGURATION.md#downstream-sequence-resets). |
 | Client reconnects after offline period | It does not receive messages never assigned to its session while it was offline. |
 | Upstream disconnected | Gateway becomes not-ready and visibly fails new downstream submissions. It cannot recover application messages the counterparty never makes available. |
 | Upstream reconnects with gap | Rely on upstream engine's FIX resend protocol; forward valid inbound PossDup messages; outbound replay callbacks do not initiate business dispatch. |

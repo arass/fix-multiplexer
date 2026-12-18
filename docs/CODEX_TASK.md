@@ -4,6 +4,8 @@
 
 Upstream Logon defaults to `auto`. Try normal recovery first and require an explicit peer reset signal and confirmation before replacing history. Unconditional lifecycle resets remain opt-in. See [upstream sequence resets](CONFIGURATION.md#upstream-sequence-resets) for trigger limits and configuration compatibility.
 
+Downstream Logon also defaults to `auto`. Accept a fresh, explicit reset request only for the connecting client's own usable session after the configured access checks. Preserve ordinary recovery on a low sequence number and explain how to recover in the Logout and [gateway diagnostics](OPERATIONS.md#diagnosing-a-failed-logon).
+
 The per-client subscriber task and its acceptance checks are tracked in `docs/CODEX_PER_CLIENT_DROP_COPY.md`; see `docs/IMPLEMENTATION_STATUS.md` for current progress.
 
 ## Confirmed implementation decisions (2026-11-02)

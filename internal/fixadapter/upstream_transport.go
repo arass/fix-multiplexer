@@ -52,10 +52,18 @@ func (r *Runtime) prepareUpstreamTransport(c config.Config, settings *quickfix.S
 	dial := func(ctx context.Context) (net.Conn, error) {
 		d := &net.Dialer{Timeout: 5 * time.Second}
 		address := net.JoinHostPort(c.Upstream.Host, strconv.Itoa(c.Upstream.Port))
+		var conn net.Conn
+		var err error
 		if secure != nil {
-			return (&tls.Dialer{NetDialer: d, Config: secure}).DialContext(ctx, "tcp", address)
+			conn, err = (&tls.Dialer{NetDialer: d, Config: secure}).DialContext(ctx, "tcp", address)
+		} else {
+			conn, err = d.DialContext(ctx, "tcp", address)
 		}
-		return d.DialContext(ctx, "tcp", address)
+		r.Application.upstreamDialFailed.Store(err != nil)
+		if err != nil && ctx.Err() == nil {
+			r.Observer.UpstreamFailure(r.Application.Upstream.String(), "transport", "Check host, port, network access, source IP allowlist and TLS settings")
+		}
+		return conn, err
 	}
 	r.bridge = transport.NewBridge(tls.NewListener(l, privateTLS), r.UpstreamTransport, r.Application.Upstream.String(), dial)
 	host, port, _ := net.SplitHostPort(l.Addr().String())

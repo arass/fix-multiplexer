@@ -15,14 +15,34 @@ import (
 // It enforces resource budgets, replay age and authorized reset boundaries.
 type guardedStore struct {
 	quickfix.MessageStore
-	manager        *retention.Manager
-	id             string
-	window         time.Duration
-	now            func() time.Time
-	mu             sync.Mutex
-	lifecycleReset bool
-	observer       *observability.Recorder
-	trial          quickfix.MessageStore // transient upstream Logon only, protected by mu
+	manager         *retention.Manager
+	id              string
+	window          time.Duration
+	now             func() time.Time
+	mu              sync.Mutex
+	lifecycleReset  bool
+	observer        *observability.Recorder
+	trial           quickfix.MessageStore // transient reset Logon only, protected by mu
+	clientNumber    int                   // one-based position in downstream.clients, zero for upstream
+	lastClientReset time.Time             // accessed only by this session's serialized Logon callbacks
+}
+
+func (s *guardedStore) startTrial() bool {
+	trial, err := quickfix.NewMemoryStoreFactory().Create(quickfix.SessionID{})
+	if err != nil {
+		s.manager.Fail()
+		return false
+	}
+	s.mu.Lock()
+	s.trial = trial
+	s.mu.Unlock()
+	return true
+}
+
+func (s *guardedStore) discardTrial() {
+	s.mu.Lock()
+	s.trial = nil
+	s.mu.Unlock()
 }
 
 func (s *guardedStore) write(extra int64, f func() error) error {
@@ -53,17 +73,26 @@ func (s *guardedStore) SaveMessage(n int, b []byte) error {
 	return s.write(int64(len(stored)+128), func() error { return s.MessageStore.SaveMessage(n, stored) })
 }
 func (s *guardedStore) SaveMessageAndIncrNextSenderMsgSeqNum(n int, b []byte) error {
-	stored, logon, err := s.storageBytes(b)
+	stored, resetLogon, err := s.storageBytes(b)
 	if err != nil {
 		return err
 	}
 	return s.write(int64(len(stored)+160), func() error {
 		if s.trial != nil {
 			// Only a single sanitized Logon may ever be staged.
-			if n != 1 || s.trial.NextSenderMsgSeqNum() != 1 || !logon {
+			if n != 1 || s.trial.NextSenderMsgSeqNum() != 1 || !resetLogon {
 				return retention.ErrStorage
 			}
-			return s.trial.SaveMessageAndIncrNextSenderMsgSeqNum(n, stored)
+			if s.clientNumber == 0 {
+				return s.trial.SaveMessageAndIncrNextSenderMsgSeqNum(n, stored)
+			}
+			// The acceptor has validated the request and is persisting its
+			// acknowledgement. Commit once, before the reply goes on the wire.
+			if err := s.MessageStore.Reset(); err != nil {
+				return err
+			}
+			s.observer.ClientReset(s.id, s.clientNumber)
+			s.trial = nil
 		}
 		return s.MessageStore.SaveMessageAndIncrNextSenderMsgSeqNum(n, stored)
 	})
@@ -72,7 +101,7 @@ func (s *guardedStore) SaveMessageAndIncrNextSenderMsgSeqNum(n int, b []byte) er
 // QuickFIX/Go gap-fills administrative messages during resend. Retain only
 // Logon framing and sequence metadata in its store; the original bytes still
 // go to the counterparty unchanged. Application replay bytes are untouched.
-func (s *guardedStore) storageBytes(b []byte) (stored []byte, logon bool, err error) {
+func (s *guardedStore) storageBytes(b []byte) (stored []byte, resetLogon bool, err error) {
 	m := quickfix.NewMessage()
 	if err := quickfix.ParseMessage(m, bytes.NewBuffer(b)); err != nil {
 		s.manager.Fail()
@@ -95,7 +124,9 @@ func (s *guardedStore) storageBytes(b []byte) (stored []byte, logon bool, err er
 		}
 		out.Header.SetBytes(tag, append([]byte(nil), value...))
 	}
-	return out.Bytes(), true, nil
+	reset, _ := m.Body.GetBool(141)
+	seq, _ := m.Header.GetInt(34)
+	return out.Bytes(), reset && seq == 1, nil
 }
 func (s *guardedStore) IncrNextSenderMsgSeqNum() error {
 	return s.write(32, s.MessageStore.IncrNextSenderMsgSeqNum)
@@ -110,7 +141,8 @@ func (s *guardedStore) SetNextTargetMsgSeqNum(n int) error {
 	return s.write(32, func() error { return s.MessageStore.SetNextTargetMsgSeqNum(n) })
 }
 
-// Downstream and default upstream stores never permit online resets.
+// QuickFIX/Go resets on receipt and again on acknowledgement. Only a
+// provisional store or explicit upstream lifecycle policy permits this.
 func (s *guardedStore) Reset() error {
 	s.mu.Lock()
 	if s.trial != nil {

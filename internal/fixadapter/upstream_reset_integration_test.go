@@ -68,26 +68,6 @@ func TestUpstreamResetOnWire(t *testing.T) {
 			}
 			defer r.Stop()
 			deadline, _ := ctx.Deadline()
-			read := func(conn net.Conn) *quickfix.Message {
-				t.Helper()
-				reader := bufio.NewReader(conn)
-				var wire bytes.Buffer
-				for wire.Len() < 4096 {
-					field, err := reader.ReadBytes(1)
-					if err != nil {
-						t.Fatal(err)
-					}
-					wire.Write(field)
-					if bytes.HasPrefix(field, []byte("10=")) {
-						break
-					}
-				}
-				m := quickfix.NewMessage()
-				if quickfix.ParseMessage(m, &wire) != nil {
-					t.Fatal("invalid FIX response")
-				}
-				return m
-			}
 			accept := func(seq int, reset bool) net.Conn {
 				t.Helper()
 				if err := venue.SetDeadline(deadline); err != nil {
@@ -101,7 +81,7 @@ func TestUpstreamResetOnWire(t *testing.T) {
 				if err := conn.SetDeadline(deadline); err != nil {
 					t.Fatal(err)
 				}
-				m := read(conn)
+				m := readAdmin(t, bufio.NewReader(conn))
 				if !m.IsMsgTypeOf("A") {
 					t.Fatal("missing Logon")
 				}
@@ -165,7 +145,7 @@ func TestUpstreamResetOnWire(t *testing.T) {
 			reply(second, "A", 1, true)
 			waitLogged(t, ctx, r, 1)
 			reply(second, "1", 2, false)
-			heartbeat := read(second)
+			heartbeat := readAdmin(t, bufio.NewReader(second))
 			seq, _ := heartbeat.Header.GetInt(34)
 			ref, _ := heartbeat.Body.GetString(112)
 			if !heartbeat.IsMsgTypeOf("0") || seq != 2 || ref != "reset-check" {
@@ -173,4 +153,24 @@ func TestUpstreamResetOnWire(t *testing.T) {
 			}
 		})
 	}
+}
+
+func readAdmin(t *testing.T, reader *bufio.Reader) *quickfix.Message {
+	t.Helper()
+	var wire bytes.Buffer
+	for wire.Len() < 4096 {
+		field, err := reader.ReadBytes(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire.Write(field)
+		if bytes.HasPrefix(field, []byte("10=")) {
+			break
+		}
+	}
+	m := quickfix.NewMessage()
+	if quickfix.ParseMessage(m, &wire) != nil {
+		t.Fatal("invalid FIX response")
+	}
+	return m
 }

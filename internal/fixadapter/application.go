@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"fix-multiplexer/internal/config"
 	"fix-multiplexer/internal/fileoutput"
@@ -24,6 +25,9 @@ type Application struct {
 	Router                                   *gateway.Router
 	Upstream                                 quickfix.SessionID
 	upstreamReset                            *upstreamReset
+	upstreamDialFailed                       atomic.Bool
+	downstreamReset                          config.LogonReset
+	clientStores                             map[quickfix.SessionID]*guardedStore
 	UpstreamDictionary, DownstreamDictionary *datadictionary.DataDictionary
 	MaxMessageBytes                          int
 	Username, Password                       string
@@ -53,11 +57,14 @@ func (a *Application) OnLogon(id quickfix.SessionID) {
 	}
 	_ = a.Registry.SetLoggedOn(id.String(), true)
 	if a.Observer != nil {
-		a.Observer.Session(id.String(), true)
+		a.Observer.Session(id.String(), id == a.Upstream, true)
 	}
 }
 func (a *Application) OnLogout(id quickfix.SessionID) {
 	if id == a.Upstream && a.upstreamReset != nil {
+		if a.upstreamReset.awaiting && !a.upstreamReset.retry && !a.upstreamReset.requested && !a.upstreamDialFailed.Load() {
+			a.Observer.UpstreamFailure(id.String(), "logon", "No successful FIX Logon. Verify session IDs, credentials and sequence state with the counterparty")
+		}
 		a.upstreamReset.disconnected()
 	}
 	if a.Stores != nil {
@@ -65,10 +72,16 @@ func (a *Application) OnLogout(id quickfix.SessionID) {
 	}
 	_ = a.Registry.SetLoggedOn(id.String(), false)
 	if a.Observer != nil {
-		a.Observer.Session(id.String(), false)
+		a.Observer.Session(id.String(), id == a.Upstream, false)
 	}
 }
 func (a *Application) ToAdmin(m *quickfix.Message, id quickfix.SessionID) {
+	if id != a.Upstream && a.downstreamReset == "auto" && m.IsMsgTypeOf("5") {
+		// Advice only. Never infer reset permission from free-form text.
+		if reason, _ := m.Body.GetString(58); strings.HasPrefix(reason, "MsgSeqNum too low, expecting ") {
+			m.Body.SetString(58, reason+". "+resetHint)
+		}
+	}
 	if id == a.Upstream && m.IsMsgTypeOf("A") {
 		if a.upstreamReset != nil {
 			a.upstreamReset.outgoing(m)
@@ -123,20 +136,27 @@ func (a *Application) FromAdmin(m *quickfix.Message, id quickfix.SessionID) quic
 	if !ok || !s.Enabled {
 		return quickfix.RejectLogon{Text: "gateway: client not authorized"}
 	}
-	if m.Body.Has(141) {
-		reset, _ := m.Body.GetBool(141)
-		if reset {
-			return quickfix.RejectLogon{Text: "gateway: coordinate reset while stopped"}
-		}
+	store := a.clientStores[id]
+	var clientNumber int
+	if store != nil {
+		clientNumber = store.clientNumber
+		// Failed acceptor handshakes may have no OnLogout callback.
+		store.discardTrial()
 	}
 	if expected := a.ClientPasswords[id.String()]; expected != "" {
 		actual, err := m.Body.GetString(554)
 		if err != nil || subtle.ConstantTimeCompare([]byte(expected), []byte(actual)) != 1 {
 			if a.Observer != nil {
-				a.Observer.AuthenticationFailure(id.String())
+				a.Observer.AuthenticationFailure(id.String(), clientNumber)
 			}
 			return quickfix.RejectLogon{Text: "gateway: authentication failed"}
 		}
+	}
+	if reason := a.clientLogon(m, id, store, s.LoggedOn); reason != "" {
+		if a.Observer != nil {
+			a.Observer.ClientResetRejected(id.String(), clientNumber, reason)
+		}
+		return quickfix.RejectLogon{Text: reason}
 	}
 	return nil
 }

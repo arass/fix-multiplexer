@@ -36,6 +36,7 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `upstream.tls_enabled`, `downstream.tls_enabled` | `false`; opt in separately for each boundary. |
 | `upstream.tls.*`, `downstream.tls.*` | `ca_file`, `cert_file`, `key_file`, `server_name` unset; `require_client_cert` false. Downstream TLS needs a certificate and key; downstream client-certificate verification needs a CA. |
 | `downstream.listen`, `downstream.target_comp_id` | Required literal IP:port and gateway identity for downstream sessions. |
+| `downstream.reset_on_logon` | Defaults to `auto` for all clients. Set `false` to decline client resets or `true` to require them. See [downstream sequence resets](#downstream-sequence-resets). |
 | `downstream.clients` | Required list of 1–128 distinct client entries. |
 | `downstream.clients[].sender_comp_id` | Required client FIX identity. |
 | `downstream.clients[].disabled`, `read_only` | Both false; disable the client or prohibit its submissions. |
@@ -75,6 +76,20 @@ The upstream initiator tries normal recovery first by default. It will negotiate
 An outage, retry count, gap size, missing replay, authentication error, Reject, or Logout text cannot trigger `auto`. A peer that only sends “sequence too low” or closes the connection requires operator coordination. Confirm that the peer supports this exchange and protect the connection against impersonation. Loss of confirmation can leave the two sides with different histories. A crash during the confirmed file-store reset can also require manual recovery.
 
 If either logout or disconnect reset is enabled, an omitted `reset_on_logon` defaults to `false` for compatibility. Explicit `auto` conflicts with either switch enabled and fails validation. With any unconditional reset enabled, QuickFIX/Go sends `141=Y` when both counters are at 1, including on a fresh store. The peer must confirm the request with `141=Y` and `34=1`.
+
+## Downstream sequence resets
+
+Existing gateway configurations default to `downstream.reset_on_logon: auto`. This applies separately to every enabled client, including read-only subscribers. The client initiates the [FIX reset handshake](https://www.fixtrading.org/wp-content/uploads/download-manager-files/FIX_Session_Layer_June_2020.pdf#page=25). The gateway never forwards it to other clients or upstream.
+
+| Value | What the gateway accepts on a new connection |
+|---|---|
+| `auto` | Ordinary Logon with normal FIX recovery, or a fresh client reset Logon with `141=Y` and `34=1`. |
+| `false` | Ordinary Logon only. Use this to retain the previous policy of declining online resets. |
+| `true` | Require a fresh reset request on every Logon. Configure clients to request one before enabling this mode. |
+
+For a low sequence number, restore the client's original store to retain replay. If the peers agree to abandon prior history, have the client send a **one-time** reset Logon. The gateway validates the session and configured credentials, resets only that client's store when persisting its acknowledgement, and replies with `141=Y` and `34=1`. Both sides continue at 2. A mismatch alone, Logout or a network interruption never triggers a downstream reset. The upstream lifecycle switches have no downstream effect.
+
+Each accepted reset ends replay of that client's previous session. Reconcile missing reports or uncertain orders separately. If the reply is lost or a disk failure interrupts reset, verify both peers' state before resuming. Active sessions cannot be reset in place. Retired stores still require [offline maintenance](OPERATIONS.md). On passwordless loopback sessions any local process using that client's identity can request the reset. Use individual passwords, transport protection and trusted clients, or disable online resets.
 
 ## Per-client source IP restrictions
 

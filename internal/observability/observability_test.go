@@ -18,9 +18,9 @@ func TestMetadataNeverLogsPayloads(t *testing.T) {
 	r := New(&out)
 	id := "synthetic-client-secret"
 	r.Application("downstream", id, "D", 2, "queued_upstream")
-	r.Session(id, true)
+	r.Session(id, false, true)
 	r.EngineError(id)
-	r.AuthenticationFailure(id)
+	r.AuthenticationFailure(id, 1)
 	r.Operational("live-only")
 	r.OutputFailure("synthetic-output", "write_failed")
 	if strings.Contains(out.String(), id) || strings.Contains(out.String(), "553=") || r.EngineErrors.Load() != 1 || r.AuthFailures.Load() != 1 {
@@ -71,8 +71,8 @@ func TestAuthenticationFailuresShareErrorLogLimit(t *testing.T) {
 	r := New(&out)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	r.now = func() time.Time { return now }
-	r.AuthenticationFailure("synthetic-client")
-	r.AuthenticationFailure("synthetic-client")
+	r.AuthenticationFailure("synthetic-client", 1)
+	r.AuthenticationFailure("synthetic-client", 1)
 	now = now.Add(time.Second)
 	r.EngineError("synthetic-client")
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")

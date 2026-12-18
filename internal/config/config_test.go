@@ -73,6 +73,30 @@ func TestUpstreamResetPolicies(t *testing.T) {
 	}
 }
 
+func TestDownstreamResetPolicies(t *testing.T) {
+	data, err := os.ReadFile("../../config/example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		field string
+		want  LogonReset
+	}{
+		{"", "auto"}, {"reset_on_logon: auto", "auto"},
+		{"reset_on_logon: true", "true"}, {"reset_on_logon: false", "false"},
+		{"reset_on_logon: sometimes", ""}, {"reset_on_logon: \"\"", ""},
+		{"reset_on_logon: [true]", ""},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			input := strings.Replace(string(data), "\ndownstream:", "\ndownstream:\n  "+tc.field, 1)
+			c, err := Load(strings.NewReader(input))
+			if (err != nil) != (tc.want == "") || err == nil && (c.Downstream.ResetOnLogon != tc.want || c.Upstream.ResetOnLogon != "auto") {
+				t.Fatal("incorrect downstream policy", err)
+			}
+		})
+	}
+}
+
 func TestExampleMixedClients(t *testing.T) {
 	c := sample(t)
 	if len(c.Downstream.Clients) != 4 || c.Downstream.Clients[0].ReadOnly || c.Downstream.Clients[1].ReadOnly || !c.Downstream.Clients[2].ReadOnly || c.Downstream.Clients[3].ReadOnly {

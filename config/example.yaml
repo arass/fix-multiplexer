@@ -55,6 +55,14 @@ upstream:
 # The gateway accepts one separate session per allowlisted client.
 downstream:
   fix_version: FIX.4.4
+  # reset_on_logon: auto
+  #   auto (default)  Recover normally unless a client explicitly requests
+  #                   a fresh session on connection with 141=Y and 34=1.
+  #   false           Decline online reset requests. Keep normal FIX recovery.
+  #   true            Require 141=Y and 34=1 on every client Logon.
+  # Applies independently to every enabled client, including read-only clients.
+  # A reset ends that client's previous replay history. A low number alone
+  # never resets it. For a one-time reset, request it once from the client.
   listen: 127.0.0.1:9879 # local by default; network addresses require client passwords
   target_comp_id: MULTIPLEXER # each client's TargetCompID
   # Optional TLS: enable it and provide your certificate and private key.

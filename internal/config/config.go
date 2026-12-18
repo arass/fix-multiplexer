@@ -56,7 +56,7 @@ type LogonReset string
 
 func (p *LogonReset) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.ScalarNode || n.Value == "" {
-		return errors.New("invalid upstream.reset_on_logon")
+		return errors.New("invalid reset_on_logon")
 	}
 	*p = LogonReset(n.Value)
 	return nil
@@ -112,15 +112,16 @@ func (c Client) MarshalYAML() (any, error) {
 }
 
 type Downstream struct {
-	Version         string   `yaml:"fix_version"`
-	Listen          string   `yaml:"listen"`
-	Target          string   `yaml:"target_comp_id"`
-	Clients         []Client `yaml:"clients"`
-	StoreDir        string   `yaml:"store_dir"`
-	TLSEnabled      bool     `yaml:"tls_enabled"`
-	TLS             TLS      `yaml:"tls"`
-	Dictionary      string   `yaml:"dictionary"`
-	DuplicatePolicy string   `yaml:"duplicate_connection_policy"`
+	ResetOnLogon    LogonReset `yaml:"reset_on_logon,omitempty"`
+	Version         string     `yaml:"fix_version"`
+	Listen          string     `yaml:"listen"`
+	Target          string     `yaml:"target_comp_id"`
+	Clients         []Client   `yaml:"clients"`
+	StoreDir        string     `yaml:"store_dir"`
+	TLSEnabled      bool       `yaml:"tls_enabled"`
+	TLS             TLS        `yaml:"tls"`
+	Dictionary      string     `yaml:"dictionary"`
+	DuplicatePolicy string     `yaml:"duplicate_connection_policy"`
 }
 
 type Fanout struct {
@@ -150,6 +151,7 @@ func Defaults() Config {
 	c.Upstream.Version, c.Downstream.Version = "FIX.4.4", "FIX.4.4"
 	c.Upstream.ReconnectInterval = 60 * time.Second
 	c.Upstream.ResetOnLogon = "auto"
+	c.Downstream.ResetOnLogon = "auto"
 	c.Upstream.AppTypes = []string{"D", "F", "G", "H", "V", "x"}
 	c.Downstream.DuplicatePolicy = "reject-new"
 	c.Fanout = Fanout{Mode: "live-only", AppTypes: []string{"8", "9", "j", "W", "X", "Y", "y"}}
@@ -246,6 +248,11 @@ func (c Config) Validate() error {
 	}
 	if !identifier.MatchString(c.Upstream.Sender) || !identifier.MatchString(c.Upstream.Target) || c.Upstream.Sender == c.Upstream.Target {
 		return invalid("upstream CompIDs must be distinct safe identifiers")
+	}
+	switch c.Downstream.ResetOnLogon {
+	case "auto", "true", "false":
+	default:
+		return invalid("downstream.reset_on_logon must be false, true or auto")
 	}
 	if !ipAddress(c.Downstream.Listen) {
 		return invalid("downstream.listen must be a literal IP address and port")
