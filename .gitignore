@@ -2,6 +2,7 @@
 .idea/
 .codex/config.toml
 .gocache/
+/temp/
 state/
 dropcopy/
 config/local.yaml

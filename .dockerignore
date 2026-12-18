@@ -3,6 +3,7 @@
 .codex
 .tools
 .gocache
+temp
 state
 dropcopy
 config/local.yaml
