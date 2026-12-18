@@ -30,9 +30,9 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `upstream.reset_on_logon` | Defaults to `auto`, or `false` if logout or disconnect resets are enabled. Also accepts `true`. See [upstream sequence resets](#upstream-sequence-resets). |
 | `upstream.reset_on_logout` | `false` by default. Enable to reset when the engine processes a FIX Logout. |
 | `upstream.reset_on_disconnect` | `false` by default. Enable to reset even on unexpected disconnects and failed handshakes. |
-| `upstream.app_message_types` | `D`, `F`, `G`, `H`, `V`, `x`; explicit `[]` blocks submissions. |
+| `upstream.app_message_types` | Defaults to `D`, `F`, `G`, `H`, `V`, `x`, `AB`, `AC`. An explicit list replaces these defaults. Use `[]` to block submissions. |
 | `upstream.username`, `upstream.password` | Unset; optional secret references using exactly one of `env` or `file`. |
-| `upstream.dictionary`, `downstream.dictionary` | Unset selects `spec/FIX44.xml`; configured paths must match. |
+| `upstream.dictionary`, `downstream.dictionary` | Both default to `spec/FIX44.xml`. Paths must match. See [order extensions](#orders-and-multileg-options) for the optional dictionary. |
 | `upstream.tls_enabled`, `downstream.tls_enabled` | `false`; opt in separately for each boundary. |
 | `upstream.tls.*`, `downstream.tls.*` | `ca_file`, `cert_file`, `key_file`, `server_name` unset; `require_client_cert` false. Downstream TLS needs a certificate and key; downstream client-certificate verification needs a CA. |
 | `downstream.listen`, `downstream.target_comp_id` | Required literal IP:port and gateway identity for downstream sessions. |
@@ -56,6 +56,37 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `logging.mode` | `metadata`; only supported mode. |
 | `logging.redact_tags` | Empty; metadata mode omits all message bodies regardless of this list. |
 | `outputs` | Omitted: no file capture. Optional file subscribers with their own receive filters, bounded queues, size/day rotation and file-count retention. See [file output configuration](FILE_OUTPUTS.md). |
+
+## Orders and multileg options
+
+The standard FIX 4.4 dictionary supports `AB` (New Order Multileg) and `AC` (Multileg Order Cancel/Replace). A single-leg option can use `D`. Use `F` for an Order Cancel Request.
+
+**Upgrade impact.** Omitting `upstream.app_message_types` now permits `AB` and `AC` for writable clients. To preserve the old policy, explicitly list `["D", "F", "G", "H", "V", "x"]`. If you already have a list, append only the types you need. Retain existing restrictions and review `fanout.deny_message_types`, which overrides both directions.
+
+For peers using the extra fields below, merge these settings into your existing sections. Both dictionaries ship in the image under `/app/spec`. Relative paths work from the repository root or the image's default working directory. A volume mounted over `/app/spec` hides the bundled files.
+
+```yaml
+upstream:
+  dictionary: spec/FIX44-orders.xml
+  app_message_types: ["D", "F", "G", "H", "V", "x", "AB", "AC"]
+downstream:
+  dictionary: spec/FIX44-orders.xml
+```
+
+The [extended dictionary](../spec/FIX44-orders.xml) adds optional top-level fields to specific messages.
+
+| Message | Additional fields |
+|---|---|
+| New order and replacement (`D`, `G`) | Rule80A (47), TradingSessionID (336), PutOrCall (201), MaturityDay (205) |
+| Multileg order and replacement (`AB`, `AC`) | Rule80A (47), TradingSessionID (336) |
+| Cancel (`F`) | HandlInst (21), PutOrCall (201), MaturityDay (205) |
+| Execution report (`8`) | Rule80A (47), LegRefID (654), PutOrCall (201), MaturityDay (205) |
+
+It also accepts nonempty SymbolSfx (65) strings beyond `CD` and `WI` wherever the field is allowed. Both dictionaries retain required fields, other enum checks and repeating group validation. The gateway does not translate dialects. Confirm the peer accepts the fields you send.
+
+In NoLegs (555), begin each leg with LegSymbol (600). When both appear, LegCFICode (608) must precede LegSecurityType (609). Reversing them can produce a session Reject (`35=3`) with `371=555` and `373=16` even if the count is correct. Check field order as well as leg count. A gateway BusinessMessageReject (`35=j`) reporting an unsupported application message type points to routing policy.
+
+Validate the YAML with `-check-config`, then restart with the same session storage. Startup loads the dictionaries. Test orders, cancels and returning reports with a mock or test counterparty before using the configuration for live flow.
 
 ## Upstream sequence resets
 
@@ -128,7 +159,7 @@ The gateway initiates **one** FIX 4.4 session to your counterparty and accepts s
 1. Copy `config/example.yaml` to a local file, for example `config/local.yaml`, and edit that copy. Paths in the configuration are resolved from the working directory; the commands below assume the repository root.
 2. In `upstream`, set `host`, `port`, `sender_comp_id` (the gateway's identity assigned by the counterparty), and `target_comp_id` (the counterparty's identity). Set `tls_enabled: true` if the counterparty requires TLS. Configure credentials and certificates as shown below when required.
 3. In `downstream`, set `target_comp_id` to the gateway identity your clients will use as their TargetCompID. Add a distinct `sender_comp_id` under `clients` for each client's SenderCompID. The list supports up to 128 entries, including disabled clients; connection limits are calculated from enabled clients. Choose separate persistent `upstream.store_dir` and `downstream.store_dir` directories protected from other users; preserve them across restarts.
-4. Check `upstream.app_message_types` and `fanout.app_message_types` against the messages you need. When omitted, upstream defaults to `D`, `F`, `G`, `H`, `V`, `x`; downstream defaults to `8`, `9`, `j`, `W`, `X`, `Y`, `y`. The example lists these defaults with their meanings. Add other application types your counterparty uses, such as `Z` (Quote Cancel) in the appropriate direction. Unsupported downstream submissions receive a gateway-generated FIX error; upstream types outside the fanout policy are dropped and counted.
+4. Check `upstream.app_message_types` and `fanout.app_message_types` against the messages you need. The [example configuration](../config/example.yaml) lists the defaults and their meanings. Add other application types your counterparty uses, such as `Z` (Quote Cancel) in the appropriate direction. Unsupported downstream submissions receive a gateway-generated FIX error. Upstream types outside the fanout policy are dropped and counted.
 
    Set `upstream.reconnect_interval` to control the delay between exchange connection attempts, for example `60s` or `1m`. The default is 60 seconds (previous versions retried after one second); the minimum is one second. The first attempt is immediate. This controls the gateway's outbound exchange session. Downstream developers initiate their own connections and set their reconnect intervals in their own FIX clients; the gateway's concurrent connection limits do not rate-limit repeated attempts.
 

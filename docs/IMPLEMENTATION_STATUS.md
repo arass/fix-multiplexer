@@ -1,5 +1,7 @@
 # Implementation checkpoint
 
+The default upstream policy includes `AB` and `AC`. Existing explicit allowlists are preserved. Both endpoints default to the original FIX 4.4 dictionary. The image also includes an [optional order dictionary](CONFIGURATION.md#orders-and-multileg-options) for additional order, cancel and report fields. The gateway performs no dialect translation.
+
 ## Current state
 
 Both sides default to `reset_on_logon: auto`. Upstream retries once after a peer reset signal and waits for confirmation before replacing history. Upstream configurations enabling logout or disconnect resets still default to `false` for Logon. Downstream clients can request a reset with `141=Y` and `34=1`. Two consecutive valid low client Logons without tag 141 can also trigger one gateway offer. The gateway requires a matching Heartbeat before replacing that client's history or enabling routing. A successful Logon clears the retry state. Retired sessions still require offline recovery. See [configuration and upgrade guidance](CONFIGURATION.md#downstream-sequence-resets), [diagnostics](OPERATIONS.md#diagnosing-a-failed-logon) and [test evidence](TEST_STATUS.md).

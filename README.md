@@ -71,6 +71,8 @@ Each side keeps its own FIX session administration and sequence stream; the gate
 
 ## Limitations and security
 
+Writable clients can submit multileg orders (`AB`) and replacements (`AC`) by default. Existing explicit allowlists remain in effect. See [order configuration](docs/CONFIGURATION.md#orders-and-multileg-options) for the optional extended FIX 4.4 dictionary and leg field order.
+
 Deployment is an operator decision: assess the delivery, recovery and security limits against your requirements. The project makes no production-readiness or venue-certification claim.
 
 Clients share the counterparty's business context; messages of an allowed type can include other clients' orders. Use trusted participants and sufficiently unique business IDs. Fanout is live-only: a disconnected client misses new messages, although FIX resend can recover previously assigned messages retained in its session store. Delivery and venue acceptance are not guaranteed. FIX 4.2 and version translation are not supported.

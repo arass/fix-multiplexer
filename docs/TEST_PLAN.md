@@ -43,6 +43,7 @@ File subscribers must capture while no downstream clients are logged on. A genui
 |---|---|---|
 | I01 | Basic connection | 3 different downstream initiators log on; exactly 1 gateway upstream session logs on. |
 | I02 | Orders | Each client sends a distinct NewOrderSingle; upstream sees each once with correct business fields and unique upstream FIX sequence numbers. |
+| I02a | Order extensions | Preserve stock, option, cancel and replacement fields, both legs of AB/AC and the returning execution report. Verify that the standard dictionary retains its restrictions and both reject missing or misordered legs. |
 | I03 | Broadcast | Mock venue sends execution report; all 3 live clients receive it; each sees its own gateway SenderCompID/TargetCompID and proper session seq; no business IDs rewritten. |
 | I04 | Different state | Client receives report for unknown order; gateway still delivers, and a sample downstream app ignores it without disconnecting. |
 | I05 | Disconnect live-only | A logs out, B remains logged on. Report during A outage reaches B, not A. A reconnects: old offline-period report is not magically delivered. |

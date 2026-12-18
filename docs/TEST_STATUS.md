@@ -1,5 +1,7 @@
 # Acceptance evidence and remaining work
 
+`TestOrderPolicyDefaultsAndOverrides` checks omitted, explicit and empty submission lists. `TestOrderDictionaryValidation` checks standard and extended validation, including missing and misordered legs. `TestExtendedOrderSessions` (integration) sends synthetic D, G, F, AB and AC messages through loopback FIX sessions and checks a returning execution report. These tests use QuickFIX/Go peers and do not establish live counterparty compatibility.
+
 Downstream U21/I12 tests cover client-requested and gateway-offered resets. A QuickFIX/Go client with all reset switches disabled sent 71 when the gateway expected 2818. The first Logon failed. The retry completed the TestRequest exchange and the gateway returned the expected upstream-outage reject at 3 referencing the client's order at 2. QuickFIX/J 2.3.2 also recovered automatically, submitted an order and received the next report at 3. Both other Java clients continued their sequences.
 
 The scripted loopback test verifies password failure interrupts the retry pair, routing stays disabled during the offer, a wrong Heartbeat preserves replay and repeated mismatches cannot cause a reset loop. An explicit client reset still works afterwards. Unit tests cover expiry, duplicate or stale requests, successful recovery clearing the retry state, failed storage, premature orders and diagnostic redaction. Both independent fixtures use synthetic peers. Other client libraries and the deployed client settings remain unverified.

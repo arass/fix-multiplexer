@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,32 @@ func TestSample(t *testing.T) {
 	c := sample(t)
 	if c.Retention.DownstreamWindow != 8*time.Hour || c.Downstream.DuplicatePolicy != "reject-new" || c.Service.ShutdownTimeout != 10*time.Second || c.Upstream.ReconnectInterval != time.Minute {
 		t.Fatal("incorrect defaults")
+	}
+}
+
+func TestOrderPolicyDefaultsAndOverrides(t *testing.T) {
+	data, err := os.ReadFile("../../config/example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const list = `app_message_types: ["D", "F", "G", "H", "V", "x", "AB", "AC"]`
+	defaults := []string{"D", "F", "G", "H", "V", "x", "AB", "AC"}
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{list, defaults},
+		{"", defaults},
+		{`app_message_types: ["D", "F", "G", "H", "V", "x"]`, defaults[:6]},
+		{"app_message_types: []", nil},
+	} {
+		c, err := Load(strings.NewReader(strings.Replace(string(data), list, tc.line, 1)))
+		if err != nil || !slices.Equal(c.Upstream.AppTypes, tc.want) {
+			t.Fatalf("%q: got %v, want %v, error %v", tc.line, c.Upstream.AppTypes, tc.want, err)
+		}
+		if c.Upstream.Dictionary != "" || c.Downstream.Dictionary != "" {
+			t.Fatal("extended dictionary must be opt-in")
+		}
 	}
 }
 
@@ -173,12 +200,7 @@ func TestClientPolicies(t *testing.T) {
 			}
 		})
 	}
-	yaml := strings.Replace(base, `app_message_types: ["D", "F", "G", "H", "V", "x"]`, "app_message_types: []", 1)
-	c, err := Load(strings.NewReader(yaml))
-	if err != nil || len(c.Upstream.AppTypes) != 0 {
-		t.Fatalf("empty upstream list: %v", err)
-	}
-	c = sample(t)
+	c := sample(t)
 	c.Fanout.AppTypes = append(c.Fanout.AppTypes, "AE", "x")
 	for _, tc := range []struct {
 		types []string

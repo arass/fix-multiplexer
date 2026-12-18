@@ -3,6 +3,7 @@
 This product includes software developed by quickfixengine.org (http://www.quickfixengine.org/).
 
 QuickFIX/Go v0.9.12 is used as an unmodified dependency. The FIX44.xml dictionary in spec/ is copied from that version. Its QuickFIX Software License 1.0 is retained in third_party/QUICKFIX_LICENSE. Redistribution must retain its notices, acknowledgment and naming restrictions.
+The optional spec/FIX44-orders.xml is derived from the same dictionary with the changes described in docs/CONFIGURATION.md.
 
 The unmodified linked runtime dependencies and their upstream license texts are:
 

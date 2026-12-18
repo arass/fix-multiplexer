@@ -152,7 +152,7 @@ func Defaults() Config {
 	c.Upstream.ReconnectInterval = 60 * time.Second
 	c.Upstream.ResetOnLogon = "auto"
 	c.Downstream.ResetOnLogon = "auto"
-	c.Upstream.AppTypes = []string{"D", "F", "G", "H", "V", "x"}
+	c.Upstream.AppTypes = []string{"D", "F", "G", "H", "V", "x", "AB", "AC"}
 	c.Downstream.DuplicatePolicy = "reject-new"
 	c.Fanout = Fanout{Mode: "live-only", AppTypes: []string{"8", "9", "j", "W", "X", "Y", "y"}}
 	c.Retention = Retention{DownstreamWindow: 8 * time.Hour, IdleTTL: 8 * time.Hour, DiskWarnBytes: 1 << 30, DiskLimitBytes: 2 << 30, SessionLimitBytes: 64 << 20}

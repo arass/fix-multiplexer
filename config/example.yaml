@@ -45,16 +45,25 @@ upstream:
   # For credentials or TLS, see README.md; do not put credential values here.
   # username: {env: FIX_UPSTREAM_USERNAME}
   # password: {env: FIX_UPSTREAM_PASSWORD}
+  # Default dictionary is spec/FIX44.xml. For venues using extra order fields
+  # (e.g. 47, standalone 336, option tags 201/205 or 21 on cancels), uncomment
+  # BOTH dictionary lines. The image includes both files. See docs/CONFIGURATION.md.
+  # dictionary: spec/FIX44-orders.xml
   # Application messages allowed from developers to the counterparty:
   # D New Order Single, F Order Cancel Request, G Order Cancel/Replace Request,
-  # H Order Status Request, V Market Data Request, x Security List Request.
+  # H Order Status Request, V Market Data Request, x Security List Request,
+  # AB New Order Multileg, AC Multileg Order Cancel/Replace.
+  # In each leg (555), start with 600 and put 608 before 609 when both appear.
+  # An explicit list replaces the defaults. Keep only types you want to allow.
   # Add other application types required by your counterparty, for example Z
   # (Quote Cancel) if developers send quote cancellations.
   # Use [] to prohibit all client application messages upstream.
-  app_message_types: ["D", "F", "G", "H", "V", "x"]
+  app_message_types: ["D", "F", "G", "H", "V", "x", "AB", "AC"]
 # The gateway accepts one separate session per allowlisted client.
 downstream:
   fix_version: FIX.4.4
+  # The path must match upstream.dictionary exactly.
+  # dictionary: spec/FIX44-orders.xml
   # reset_on_logon: auto
   #   auto (default)  Recover normally. Accept a client reset (141=Y, 34=1).
   #                   If two consecutive valid Logons within 5 minutes have
