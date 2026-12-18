@@ -31,6 +31,43 @@ func TestSample(t *testing.T) {
 	}
 }
 
+func TestUpstreamResetPolicies(t *testing.T) {
+	data, err := os.ReadFile("../../config/example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		fields, logon      string
+		logout, disconnect bool
+	}{
+		{"", "false", false, false},
+		{"reset_on_logon: false", "false", false, false},
+		{"reset_on_logon: true", "true", false, false},
+		{"reset_on_logon: auto", "auto", false, false},
+		{"reset_on_logout: true\n  reset_on_disconnect: true", "false", true, true},
+		{"reset_on_logon: sometimes", "", false, false},
+		{"reset_on_logon: 1", "", false, false},
+		{"reset_on_logon: auto\n  reset_on_logout: true", "", false, false},
+		{"reset_on_logon: auto\n  reset_on_disconnect: true", "", false, false},
+		{"reset_on_disconnect: auto", "", false, false},
+		{"reset_on_logout: auto", "", false, false},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			input := strings.Replace(string(data), "\nupstream:", "\nupstream:\n  "+tc.fields, 1)
+			c, err := Load(strings.NewReader(input))
+			if tc.logon == "" {
+				if err == nil {
+					t.Fatal("accepted invalid reset policy")
+				}
+				return
+			}
+			if err != nil || c.Upstream.ResetOnLogon != tc.logon || c.Upstream.ResetOnLogout != tc.logout || c.Upstream.ResetOnDisconnect != tc.disconnect {
+				t.Fatal("incorrect reset settings", err)
+			}
+		})
+	}
+}
+
 func TestExampleMixedClients(t *testing.T) {
 	c := sample(t)
 	if len(c.Downstream.Clients) != 4 || c.Downstream.Clients[0].ReadOnly || c.Downstream.Clients[1].ReadOnly || !c.Downstream.Clients[2].ReadOnly || c.Downstream.Clients[3].ReadOnly {

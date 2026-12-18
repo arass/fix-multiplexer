@@ -52,6 +52,9 @@ type TLS struct {
 }
 
 type Upstream struct {
+	ResetOnLogon      string        `yaml:"reset_on_logon,omitempty"`
+	ResetOnLogout     bool          `yaml:"reset_on_logout,omitempty"`
+	ResetOnDisconnect bool          `yaml:"reset_on_disconnect,omitempty"`
 	ReconnectInterval time.Duration `yaml:"reconnect_interval"`
 	Version           string        `yaml:"fix_version"`
 	Host              string        `yaml:"host"`
@@ -135,6 +138,7 @@ func Defaults() Config {
 	c.Service = Service{Name: "fix-multiplexer", Mode: "nonproduction", Bind: "127.0.0.1", HealthBind: "127.0.0.1:8081", MaxMessageBytes: 1 << 20, UpstreamQueue: 1000, DownstreamQueue: 1000, ShutdownTimeout: 10 * time.Second, StartupTimeout: 15 * time.Second}
 	c.Upstream.Version, c.Downstream.Version = "FIX.4.4", "FIX.4.4"
 	c.Upstream.ReconnectInterval = 60 * time.Second
+	c.Upstream.ResetOnLogon = "false"
 	c.Upstream.AppTypes = []string{"D", "F", "G", "H", "V", "x"}
 	c.Downstream.DuplicatePolicy = "reject-new"
 	c.Fanout = Fanout{Mode: "live-only", AppTypes: []string{"8", "9", "j", "W", "X", "Y", "y"}}
@@ -209,6 +213,15 @@ func (c Config) Validate() error {
 	}
 	if c.Upstream.ReconnectInterval < time.Second {
 		return invalid("upstream.reconnect_interval must be at least 1s")
+	}
+	switch c.Upstream.ResetOnLogon {
+	case "false", "true":
+	case "auto":
+		if c.Upstream.ResetOnLogout || c.Upstream.ResetOnDisconnect {
+			return invalid("upstream.reset_on_logon auto requires reset_on_logout and reset_on_disconnect disabled")
+		}
+	default:
+		return invalid("upstream.reset_on_logon must be false, true or auto")
 	}
 	if !identifier.MatchString(c.Upstream.Sender) || !identifier.MatchString(c.Upstream.Target) || c.Upstream.Sender == c.Upstream.Target {
 		return invalid("upstream CompIDs must be distinct safe identifiers")

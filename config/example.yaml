@@ -19,6 +19,10 @@ upstream:
   host: 127.0.0.1 # counterparty host
   port: 9880
   reconnect_interval: 60s # wait between exchange reconnect attempts; default 60s
+  # All resets default to false. A reset ends replay for the previous session.
+  # reset_on_logon: false # true = every attempt, auto = peer-signaled reset retry
+  # reset_on_logout: false # reset when processing a FIX Logout
+  # reset_on_disconnect: false # includes network failures and failed Logons
   sender_comp_id: MULTIPLEXER # gateway identity assigned by the counterparty
   target_comp_id: MOCKVENUE # counterparty identity
   store_dir: ./state/upstream # durable session history; protect and retain on restart

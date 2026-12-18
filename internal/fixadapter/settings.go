@@ -15,6 +15,16 @@ func Settings(c config.Config) (*quickfix.Settings, *quickfix.Settings, error) {
 func settingsWithPaths(c config.Config, paths map[quickfix.SessionID]string) (*quickfix.Settings, *quickfix.Settings, error) {
 	u := baseSettings()
 	d := baseSettings()
+	// Auto is a gateway handshake. The engine must first attempt normal recovery.
+	for key, enabled := range map[string]bool{
+		"ResetOnLogon":      c.Upstream.ResetOnLogon == "true",
+		"ResetOnLogout":     c.Upstream.ResetOnLogout,
+		"ResetOnDisconnect": c.Upstream.ResetOnDisconnect,
+	} {
+		if enabled {
+			u.GlobalSettings().Set(key, "Y")
+		}
+	}
 	u.GlobalSettings().Set("SocketConnectHost", c.Upstream.Host)
 	u.GlobalSettings().Set("SocketConnectPort", strconv.Itoa(c.Upstream.Port))
 	u.GlobalSettings().Set("ReconnectInterval", c.Upstream.ReconnectInterval.String())
@@ -65,7 +75,7 @@ func baseSettings() *quickfix.Settings {
 		g.Set(k, v)
 	}
 	// No StartTime/EndTime: engine has no daily session boundary, preserving
-	// recovery across restarts. Coordinated reset is an explicit maintenance action.
+	// recovery across restarts by default.
 	return s
 }
 func sessionSettings(sender, target string) *quickfix.SessionSettings {

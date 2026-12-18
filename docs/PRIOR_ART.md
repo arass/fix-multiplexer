@@ -23,7 +23,7 @@ Engine API findings from application.go, registry.go, session.go, message.go, fi
 - File stores default to fsync but are not automatically age/size bounded. The gateway must own limits and close stores explicitly.
 - FieldMap.CopyInto copies only the first TagValue of a group. Parsed group fields also retain tail slices, so directly serializing parsed groups duplicates fields. The adapter uses dictionary-derived GetGroup and reconstructs every scalar/nested element into fresh engine groups using setters. Unit and actual wire round-trip regressions cover this; no engine patch or parser fork.
 - The engine parser handles length-delimited XMLData specially but does not support embedded SOH in EncodedText. Ordinary encoded text works. Embedded-SOH bodies are unsupported and the reconstruction regression asserts visible failure.
-- No StartTime/EndTime means no scheduled daily boundary. ResetOnLogon/Logout/Disconnect are explicitly disabled. Reset requires coordinated maintenance.
+- No StartTime/EndTime means no scheduled daily boundary. Lifecycle resets default to disabled. The initiator supports [opt-in reset policies](CONFIGURATION.md#upstream-sequence-resets). Downstream resets require coordinated maintenance.
 
 QuickFIX/Go and QuickFIX/J use the QuickFIX Software License 1.0. The actual Go dependency license and dictionary attribution are retained in third_party and THIRD_PARTY_NOTICES.md. Other projects remain references only; verify exact versions and licensing before any future reuse.
 

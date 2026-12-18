@@ -23,6 +23,7 @@ type Application struct {
 	Registry                                 *sessions.Registry
 	Router                                   *gateway.Router
 	Upstream                                 quickfix.SessionID
+	upstreamReset                            *upstreamReset
 	UpstreamDictionary, DownstreamDictionary *datadictionary.DataDictionary
 	MaxMessageBytes                          int
 	Username, Password                       string
@@ -36,6 +37,13 @@ type Application struct {
 
 func (a *Application) OnCreate(id quickfix.SessionID) { a.created = append(a.created, id) }
 func (a *Application) OnLogon(id quickfix.SessionID) {
+	if id == a.Upstream && a.upstreamReset != nil {
+		if err := a.upstreamReset.loggedOn(); err != nil {
+			a.Stores.Fail()
+			a.Observer.EngineError(id.String())
+			return
+		}
+	}
 	if a.Stores != nil && (!a.Stores.Healthy() || a.Stores.Connected(id.String(), true) != nil) {
 		_ = a.Registry.Disable(id.String())
 		if a.Observer != nil {
@@ -49,6 +57,9 @@ func (a *Application) OnLogon(id quickfix.SessionID) {
 	}
 }
 func (a *Application) OnLogout(id quickfix.SessionID) {
+	if id == a.Upstream && a.upstreamReset != nil {
+		a.upstreamReset.disconnected()
+	}
 	if a.Stores != nil {
 		_ = a.Stores.Connected(id.String(), false)
 	}
@@ -59,6 +70,9 @@ func (a *Application) OnLogout(id quickfix.SessionID) {
 }
 func (a *Application) ToAdmin(m *quickfix.Message, id quickfix.SessionID) {
 	if id == a.Upstream && m.IsMsgTypeOf("A") {
+		if a.upstreamReset != nil {
+			a.upstreamReset.outgoing(m)
+		}
 		if a.Username != "" {
 			m.Body.SetString(553, a.Username)
 		}
@@ -92,6 +106,9 @@ func (a *Application) FromAdmin(m *quickfix.Message, id quickfix.SessionID) quic
 		return quickfix.RejectLogon{Text: "gateway: store unavailable or session retired"}
 	}
 	if id == a.Upstream {
+		if m.IsMsgTypeOf("A") && a.upstreamReset != nil {
+			return a.upstreamReset.incoming(m, id)
+		}
 		if m.IsMsgTypeOf("3") && a.Router != nil {
 			notice := newUpstreamRejectNotice(m)
 			_ = a.Router.BroadcastNotice(notice)

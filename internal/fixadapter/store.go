@@ -6,19 +6,23 @@ import (
 	"sync"
 	"time"
 
+	"fix-multiplexer/internal/observability"
 	"fix-multiplexer/internal/retention"
 	"github.com/quickfixgo/quickfix"
 )
 
 // guardedStore delegates all sequencing/persistence to the engine's file store.
-// It only enforces resource budgets and the replay-age policy.
+// It enforces resource budgets, replay age and authorized reset boundaries.
 type guardedStore struct {
 	quickfix.MessageStore
-	manager *retention.Manager
-	id      string
-	window  time.Duration
-	now     func() time.Time
-	mu      sync.Mutex
+	manager        *retention.Manager
+	id             string
+	window         time.Duration
+	now            func() time.Time
+	mu             sync.Mutex
+	lifecycleReset bool
+	observer       *observability.Recorder
+	trial          quickfix.MessageStore // transient upstream Logon only, protected by mu
 }
 
 func (s *guardedStore) write(extra int64, f func() error) error {
@@ -28,55 +32,70 @@ func (s *guardedStore) write(extra int64, f func() error) error {
 func (s *guardedStore) NextSenderMsgSeqNum() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.trial != nil {
+		return s.trial.NextSenderMsgSeqNum()
+	}
 	return s.MessageStore.NextSenderMsgSeqNum()
 }
 func (s *guardedStore) NextTargetMsgSeqNum() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.trial != nil {
+		return s.trial.NextTargetMsgSeqNum()
+	}
 	return s.MessageStore.NextTargetMsgSeqNum()
 }
 func (s *guardedStore) SaveMessage(n int, b []byte) error {
-	stored, err := s.storageBytes(b)
+	stored, _, err := s.storageBytes(b)
 	if err != nil {
 		return err
 	}
 	return s.write(int64(len(stored)+128), func() error { return s.MessageStore.SaveMessage(n, stored) })
 }
 func (s *guardedStore) SaveMessageAndIncrNextSenderMsgSeqNum(n int, b []byte) error {
-	stored, err := s.storageBytes(b)
+	stored, logon, err := s.storageBytes(b)
 	if err != nil {
 		return err
 	}
-	return s.write(int64(len(stored)+160), func() error { return s.MessageStore.SaveMessageAndIncrNextSenderMsgSeqNum(n, stored) })
+	return s.write(int64(len(stored)+160), func() error {
+		if s.trial != nil {
+			// Only a single sanitized Logon may ever be staged.
+			if n != 1 || s.trial.NextSenderMsgSeqNum() != 1 || !logon {
+				return retention.ErrStorage
+			}
+			return s.trial.SaveMessageAndIncrNextSenderMsgSeqNum(n, stored)
+		}
+		return s.MessageStore.SaveMessageAndIncrNextSenderMsgSeqNum(n, stored)
+	})
 }
 
 // QuickFIX/Go gap-fills administrative messages during resend. Retain only
 // Logon framing and sequence metadata in its store; the original bytes still
 // go to the counterparty unchanged. Application replay bytes are untouched.
-func (s *guardedStore) storageBytes(b []byte) ([]byte, error) {
+func (s *guardedStore) storageBytes(b []byte) (stored []byte, logon bool, err error) {
 	m := quickfix.NewMessage()
 	if err := quickfix.ParseMessage(m, bytes.NewBuffer(b)); err != nil {
 		s.manager.Fail()
-		return nil, retention.ErrStorage
+		return nil, false, retention.ErrStorage
 	}
 	typ, err := m.MsgType()
 	if err != nil {
 		s.manager.Fail()
-		return nil, retention.ErrStorage
+		return nil, false, retention.ErrStorage
 	}
 	if typ != "A" {
-		return b, nil
+		return b, false, nil
 	}
 	out := quickfix.NewMessage()
 	for _, tag := range []quickfix.Tag{8, 35, 34, 49, 56, 52} {
 		value, err := m.Header.GetBytes(tag)
 		if err != nil {
 			s.manager.Fail()
-			return nil, retention.ErrStorage
+			return nil, false, retention.ErrStorage
 		}
 		out.Header.SetBytes(tag, append([]byte(nil), value...))
 	}
-	return out.Bytes(), nil
+	return out.Bytes(), true, nil
 }
 func (s *guardedStore) IncrNextSenderMsgSeqNum() error {
 	return s.write(32, s.MessageStore.IncrNextSenderMsgSeqNum)
@@ -91,9 +110,20 @@ func (s *guardedStore) SetNextTargetMsgSeqNum(n int) error {
 	return s.write(32, func() error { return s.MessageStore.SetNextTargetMsgSeqNum(n) })
 }
 
-// The daemon does not allow unsolicited sequence resets. Offline reset destroys
-// state only under an exclusive maintenance lease, with explicit peer agreement.
-func (s *guardedStore) Reset() error { return retention.ErrRetired }
+// Downstream and default upstream stores never permit online resets.
+func (s *guardedStore) Reset() error {
+	s.mu.Lock()
+	if s.trial != nil {
+		defer s.mu.Unlock()
+		return s.trial.Reset()
+	}
+	s.mu.Unlock()
+	if !s.lifecycleReset {
+		return retention.ErrRetired
+	}
+	s.observer.Operational("upstream lifecycle reset requested, previous replay history will be lost")
+	return s.write(256, s.MessageStore.Reset)
+}
 func (s *guardedStore) Refresh() error {
 	if !s.manager.CanUse(s.id) {
 		return retention.ErrStorage

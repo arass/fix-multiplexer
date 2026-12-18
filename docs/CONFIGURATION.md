@@ -27,6 +27,9 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `upstream.sender_comp_id`, `upstream.target_comp_id` | Required gateway and counterparty identities. |
 | `upstream.store_dir`, `downstream.store_dir` | Required distinct durable store directories. |
 | `upstream.reconnect_interval` | `60s`; at least `1s`. |
+| `upstream.reset_on_logon` | `false` by default. Also accepts `true` or `auto`. See [upstream sequence resets](#upstream-sequence-resets). |
+| `upstream.reset_on_logout` | `false` by default. Enable to reset when the engine processes a FIX Logout. |
+| `upstream.reset_on_disconnect` | `false` by default. Enable to reset even on unexpected disconnects and failed handshakes. |
 | `upstream.app_message_types` | `D`, `F`, `G`, `H`, `V`, `x`; explicit `[]` blocks submissions. |
 | `upstream.username`, `upstream.password` | Unset; optional secret references using exactly one of `env` or `file`. |
 | `upstream.dictionary`, `downstream.dictionary` | Unset selects `spec/FIX44.xml`; configured paths must match. |
@@ -52,6 +55,26 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `logging.mode` | `metadata`; only supported mode. |
 | `logging.redact_tags` | Empty; metadata mode omits all message bodies regardless of this list. |
 | `outputs` | Omitted: no file capture. Optional file subscribers with their own receive filters, bounded queues, size/day rotation and file-count retention. See [file output configuration](FILE_OUTPUTS.md). |
+
+## Upstream sequence resets
+
+Omit all three settings to keep sequence numbers and replay history across reconnects. These options apply only to the upstream FIX initiator. Older binaries reject the new keys. Check the counterparty's policy before enabling them. A completed reset starts both directions at 1 and ends FIX replay for the previous session. Reconcile outstanding orders and missing execution reports separately.
+
+For a counterparty that explicitly signals a reset during Logon and accepts a second reset handshake, add the following under `upstream`:
+
+```yaml
+  reset_on_logon: auto
+  # reset_on_logout: false
+  # reset_on_disconnect: false
+```
+
+- `false` keeps normal recovery. The gateway declines unsolicited resets.
+- `true` tells QuickFIX/Go to reset before **every** upstream Logon attempt, including failed attempts. The old local history is lost before the peer can confirm. Use only by prior agreement.
+- `auto` starts with normal sequence recovery. Only an explicit, fresh Logon reply for this session with `141=Y` and `34=1` triggers one reset attempt on the next connection. The gateway sends a reset Logon and requires the same flags in the reply. It stages that Logon in memory and replaces durable history only after the engine accepts the confirmation. A refused or interrupted attempt discards the staged Logon and resumes ordinary retries. Another automatic attempt requires an intervening successful Logon or process restart.
+
+An outage, retry count, gap size, missing replay, authentication error, Reject, or Logout text cannot trigger `auto`. A peer that only sends “sequence too low” or closes the connection requires operator coordination. Confirm that the peer supports this exchange and protect the connection against impersonation. Loss of confirmation can leave the two sides with different histories. A crash during the confirmed file-store reset can also require manual recovery.
+
+Enabling either logout or disconnect reset is incompatible with `auto`. With any unconditional reset enabled, QuickFIX/Go sends `141=Y` when both counters are at 1, including on a fresh store. The peer must confirm the request with `141=Y` and `34=1`.
 
 ## Per-client source IP restrictions
 

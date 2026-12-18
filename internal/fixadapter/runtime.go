@@ -166,7 +166,12 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 	if err != nil {
 		return nil, errors.New("cannot initialize downstream FIX sessions")
 	}
-	r.initiator, err = quickfix.NewInitiator(a, trackingFactory{base: file.NewStoreFactory(u), stores: &r.stores, manager: r.Stores, window: c.Retention.UpstreamWindow}, u, logFactory{recorder: r.Observer, pool: r.UpstreamTransport, pending: r.Pending})
+	a.upstreamReset = &upstreamReset{auto: c.Upstream.ResetOnLogon == "auto", observer: r.Observer, now: time.Now}
+	upstreamStores := trackingFactory{
+		base: file.NewStoreFactory(u), stores: &r.stores, manager: r.Stores, window: c.Retention.UpstreamWindow,
+		reset: a.upstreamReset, lifecycleReset: c.Upstream.ResetOnLogon == "true" || c.Upstream.ResetOnLogout || c.Upstream.ResetOnDisconnect,
+	}
+	r.initiator, err = quickfix.NewInitiator(a, upstreamStores, u, logFactory{recorder: r.Observer, pool: r.UpstreamTransport, pending: r.Pending})
 	if err != nil {
 		return nil, errors.New("cannot initialize upstream FIX session")
 	}
@@ -278,10 +283,12 @@ func (r *Runtime) cleanup(started bool) error {
 }
 
 type trackingFactory struct {
-	base    quickfix.MessageStoreFactory
-	stores  *[]quickfix.MessageStore
-	manager *retention.Manager
-	window  time.Duration
+	reset          *upstreamReset
+	lifecycleReset bool
+	base           quickfix.MessageStoreFactory
+	stores         *[]quickfix.MessageStore
+	manager        *retention.Manager
+	window         time.Duration
 }
 
 func (f trackingFactory) Create(id quickfix.SessionID) (quickfix.MessageStore, error) {
@@ -292,7 +299,13 @@ func (f trackingFactory) Create(id quickfix.SessionID) (quickfix.MessageStore, e
 		return err
 	})
 	if err == nil {
-		s = &guardedStore{MessageStore: s, manager: f.manager, id: id.String(), window: f.window, now: time.Now}
+		guard := &guardedStore{MessageStore: s, manager: f.manager, id: id.String(), window: f.window, now: time.Now}
+		if f.reset != nil {
+			f.reset.store = guard
+			guard.lifecycleReset = f.lifecycleReset
+			guard.observer = f.reset.observer
+		}
+		s = guard
 		*f.stores = append(*f.stores, s)
 	}
 	return s, err

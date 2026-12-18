@@ -1,0 +1,172 @@
+//go:build integration
+
+package fixadapter
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/quickfixgo/quickfix"
+)
+
+// A scripted loopback venue can decline a reset or close the socket before
+// confirmation. Use the engine to encode and parse the synthetic FIX messages.
+func TestUpstreamResetOnWire(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode         string
+		logout, disconnect bool
+	}{
+		{"confirmed", "auto", false, false},
+		{"declined", "auto", false, false},
+		{"network", "auto", false, false},
+		{"forced", "true", false, false},
+		{"logout", "false", true, false},
+		{"disconnect", "false", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			venue, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer venue.Close()
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			c := runtimeConfig(t)
+			c.Upstream.Port = venue.Addr().(*net.TCPAddr).Port
+			c.Downstream.Listen = listener.Addr().String()
+			c.Upstream.ResetOnLogon = tc.mode
+			c.Upstream.ResetOnLogout = tc.logout
+			c.Upstream.ResetOnDisconnect = tc.disconnect
+			r, err := New(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := r.Application.upstreamReset.store
+			if err := store.SetNextSenderMsgSeqNum(42); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SetNextTargetMsgSeqNum(37); err != nil {
+				t.Fatal(err)
+			}
+			r.SetListenerFactory(func(string, *tls.Config) (net.Listener, error) { return listener, nil })
+			if err := r.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer r.Stop()
+			deadline, _ := ctx.Deadline()
+			read := func(conn net.Conn) *quickfix.Message {
+				t.Helper()
+				reader := bufio.NewReader(conn)
+				var wire bytes.Buffer
+				for wire.Len() < 4096 {
+					field, err := reader.ReadBytes(1)
+					if err != nil {
+						t.Fatal(err)
+					}
+					wire.Write(field)
+					if bytes.HasPrefix(field, []byte("10=")) {
+						break
+					}
+				}
+				m := quickfix.NewMessage()
+				if quickfix.ParseMessage(m, &wire) != nil {
+					t.Fatal("invalid FIX response")
+				}
+				return m
+			}
+			accept := func(seq int, reset bool) net.Conn {
+				t.Helper()
+				if err := venue.SetDeadline(deadline); err != nil {
+					t.Fatal(err)
+				}
+				conn, err := venue.Accept()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { conn.Close() })
+				if err := conn.SetDeadline(deadline); err != nil {
+					t.Fatal(err)
+				}
+				m := read(conn)
+				if !m.IsMsgTypeOf("A") {
+					t.Fatal("missing Logon")
+				}
+				got, _ := m.Header.GetInt(34)
+				flag, _ := m.Body.GetBool(141)
+				if got != seq || flag != reset {
+					t.Fatalf("Logon seq=%d reset=%t, want %d %t", got, flag, seq, reset)
+				}
+				return conn
+			}
+			reply := func(conn net.Conn, typ string, seq int, reset bool) {
+				t.Helper()
+				m := framed(typ)
+				m.Header.SetString(49, c.Upstream.Target)
+				m.Header.SetString(56, c.Upstream.Sender)
+				m.Header.SetInt(34, seq)
+				m.Header.SetString(52, time.Now().UTC().Format("20060102-15:04:05.000"))
+				if typ == "A" {
+					m.Body.SetInt(98, 0)
+					m.Body.SetInt(108, 30)
+				}
+				if typ == "1" {
+					m.Body.SetString(112, "reset-check")
+				}
+				if reset {
+					m.Body.SetBool(141, true)
+				}
+				if _, err := conn.Write(m.Bytes()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name != "forced" {
+				first := accept(42, false)
+				switch tc.name {
+				case "network":
+					first.Close()
+					accept(43, false).Close()
+					return
+				case "logout", "disconnect":
+					reply(first, "A", 37, false)
+					waitLogged(t, ctx, r, 1)
+					if tc.logout {
+						reply(first, "5", 38, false)
+					} else {
+						first.Close()
+					}
+				default:
+					reply(first, "A", 1, true)
+				}
+			}
+			second := accept(1, true)
+			if tc.name == "declined" {
+				reply(second, "5", 1, false)
+				accept(43, false).Close()
+				if store.NextTargetMsgSeqNum() != 37 {
+					t.Fatal("declined reset changed target")
+				}
+				return
+			}
+			defer second.Close()
+			reply(second, "A", 1, true)
+			waitLogged(t, ctx, r, 1)
+			reply(second, "1", 2, false)
+			heartbeat := read(second)
+			seq, _ := heartbeat.Header.GetInt(34)
+			ref, _ := heartbeat.Body.GetString(112)
+			if !heartbeat.IsMsgTypeOf("0") || seq != 2 || ref != "reset-check" {
+				t.Fatal("reset session did not resume at sequence 2")
+			}
+		})
+	}
+}

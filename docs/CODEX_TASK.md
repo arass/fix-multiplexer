@@ -2,6 +2,8 @@
 
 ## Mission
 
+Upstream sequence reset settings are opt-in. Preserve normal recovery by default. The gateway's `auto` policy requires an explicit peer reset signal and confirmation before replacing history. See [upstream sequence resets](CONFIGURATION.md#upstream-sequence-resets) for trigger limits and the unconditional engine options.
+
 The per-client subscriber task and its acceptance checks are tracked in `docs/CODEX_PER_CLIENT_DROP_COPY.md`; see `docs/IMPLEMENTATION_STATUS.md` for current progress.
 
 ## Confirmed implementation decisions (2026-11-02)
