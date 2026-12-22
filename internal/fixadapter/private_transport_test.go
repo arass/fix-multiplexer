@@ -14,6 +14,53 @@ import (
 	"github.com/quickfixgo/quickfix"
 )
 
+func TestReconnectWaitAndCancellation(t *testing.T) {
+	for _, tc := range []string{"first", "fast", "ordinary", "stop"} {
+		t.Run(tc, func(t *testing.T) {
+			base, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer base.Close()
+			l := &reconnectListener{Listener: base, interval: time.Minute, stop: make(chan struct{})}
+			if tc != "first" {
+				l.schedule(false)
+				if d := l.next.Load(); d == nil || time.Until(*d) < 55*time.Second {
+					t.Fatal("ordinary delay not scheduled")
+				}
+			}
+			switch tc {
+			case "fast":
+				l.schedule(true)
+				if l.next.Load() != nil {
+					t.Fatal("reset is still subject to normal delay")
+				}
+			case "ordinary":
+				l.interval = time.Millisecond
+				l.schedule(false)
+			case "stop":
+				close(l.stop)
+			}
+			c, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			conn, err := l.Accept()
+			if conn != nil {
+				conn.Close()
+			}
+			if tc == "stop" {
+				if err != net.ErrClosed || conn != nil {
+					t.Fatal("shutdown did not interrupt reconnect")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestPrivateBridgeRejectsUnauthenticatedLocalPeer(t *testing.T) {
 	settings := quickfix.NewSettings()
 	server, err := privateBridgeTLS(settings)

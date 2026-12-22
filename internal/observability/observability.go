@@ -19,6 +19,7 @@ import (
 
 type Recorder struct {
 	log                                *slog.Logger
+	level                              slog.LevelVar
 	Replay, EngineErrors, AuthFailures atomic.Uint64
 	IPDenials                          atomic.Uint64
 	Errors                             chan struct{}
@@ -32,8 +33,31 @@ type Recorder struct {
 }
 
 func New(w io.Writer) *Recorder {
-	return &Recorder{log: slog.New(slog.NewJSONHandler(w, nil)), Errors: make(chan struct{}, 1), now: time.Now}
+	r := &Recorder{Errors: make(chan struct{}, 1), now: time.Now}
+	r.log = slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: &r.level}))
+	return r
 }
+
+// SetLevel receives the validated logging.level at startup.
+func (r *Recorder) SetLevel(name string) {
+	var level slog.Level
+	if level.UnmarshalText([]byte(name)) == nil {
+		r.level.Set(level)
+	}
+}
+
+func (r *Recorder) DebugEnabled() bool { return r.level.Level() <= slog.LevelDebug }
+
+func (r *Recorder) UpstreamAdmin(id, direction, typ string, fields ...any) {
+	r.log.Debug("upstream_admin", append([]any{"side", "upstream", "session", Label(id), "direction", direction, "msg_type", typ}, fields...)...)
+}
+
+func (r *Recorder) ResetUnconfirmed(id, reason string) {
+	r.log.Warn("gateway", "side", "upstream", "session", Label(id), "reason", reason,
+		"outcome", "upstream automatic reset unconfirmed, verify peer state before relying on recovery")
+}
+
+func (r *Recorder) OperationalError(outcome string) { r.log.Error("gateway", "outcome", outcome) }
 func Label(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return "s_" + hex.EncodeToString(sum[:8])

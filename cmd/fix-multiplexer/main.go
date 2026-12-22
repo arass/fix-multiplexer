@@ -98,7 +98,7 @@ func main() {
 	}
 	observer := observability.New(os.Stderr)
 	startup := time.AfterFunc(c.Service.StartupTimeout, func() {
-		observer.Operational("startup deadline exceeded; inspect store leases before retrying")
+		observer.OperationalError("startup deadline exceeded; inspect store leases before retrying")
 		os.Exit(1)
 	})
 	runtime, err := fixadapter.New(c, observer)
@@ -137,14 +137,14 @@ func main() {
 	select {
 	case shutdownErr := <-done:
 		if shutdownErr != nil {
-			observer.Operational("durable shutdown failed; inspect store state before restart")
+			observer.OperationalError("durable shutdown failed; inspect store state before restart")
 			if server != nil {
 				server.Close()
 			}
 			os.Exit(1)
 		}
 	case <-shutdown.Done():
-		observer.Operational("shutdown deadline exceeded; in-flight delivery uncertain; stale leases require operator recovery")
+		observer.OperationalError("shutdown deadline exceeded; in-flight delivery uncertain; stale leases require operator recovery")
 		if server != nil {
 			server.Close()
 		}

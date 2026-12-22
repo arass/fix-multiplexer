@@ -28,9 +28,25 @@ Check `docker logs --since 15m fix-multiplexer` on the gateway. Use `side` and t
 
 Avoid sharing raw FIX logs. Logon frames can contain plaintext credentials. A rejected password does not reset the store. QuickFIX/Go can still consume sequence numbers while rejecting a Logon, so check current numbers again after correcting credentials.
 
+For one troubleshooting run, set `level: debug` **inside the existing `logging` section** and restart with the same session store. Keep `mode: metadata`. Leave the routing filters alone. With the default 60-second retry interval, collect about three minutes from startup, including the attempt after the reset. If investigating a scheduled disconnect, start collection before the disconnect. Avoid restarting repeatedly because each restart rearms the one-shot request.
+
+```sh
+docker logs --since 5m fix-multiplexer 2>&1 | grep -E '"side":"upstream"|"msg":"gateway"'
+```
+
+The `upstream_admin` debug events record engine frames. Outbound means handed to the engine writer. Only the peer can confirm arrival. Inbound observations precede validation. Look at `phase` on inbound frames to distinguish ordinary `logon`, requested `reset` and established `session` traffic.
+
+| Message | Fields to compare |
+|---|---|
+| Logon (`A`) | `sequence` (34), inbound `expected`, `reset_flag` (141, including absent or invalid) and optional `next_expected` (789). In `phase=reset`, look for sequence 1 and Y, followed by a successful session event. A live reset Logon is logged and declined. |
+| Logout (`5`) or Reject (`3`) | `text_category` is a hint derived from tag 58. Unknown text becomes `other`. A Reject can include `reject_code`, `ref_tag` and `ref_seq`. A Logout can include `session_status`. |
+| SequenceReset (`4`) or ResendRequest (`2`) | Check `new_seq` and `gap_fill`, or `begin_seq` and `end_seq`. QuickFIX/Go handles these for the upstream session only. |
+
+At the default `info` level, an unconfirmed automatic reset includes a `reason`. For example, `peer_logout` or `peer_reject` means that message arrived while waiting for confirmation. `missing_reset_flag`, `reset_flag_no` and `reset_sequence_not_one` describe an incompatible Logon. `no_inbound_frame` means the engine observed no complete reply. It cannot distinguish a silent refusal from a network failure. Check for a transport failure at the same time. Share the filtered interval with the counterparty and ask them to verify the response and both expected counters. Return to `info` after troubleshooting.
+
 ## Recovery and eight-hour history
 
-The [upstream reset settings](CONFIGURATION.md#upstream-sequence-resets) default to normal recovery followed by one reset request after an explicit peer reset signal or two consecutive valid low Logon replies. Look for `side=upstream` and the same `expected` number in both warnings. The next connection should log `upstream automatic reset requested`. Verify confirmation followed by a successful upstream Logon. Set `upstream.reset_on_logon: false` to disable the handshake.
+The [upstream reset settings](CONFIGURATION.md#upstream-sequence-resets) default to normal recovery. A fresh unexpected restart at 1, an explicit peer reset signal during Logon, or two consecutive qualifying low Logon replies trigger one automatic reset request after one second. Look for `upstream automatic reset requested` and verify confirmation followed by a successful upstream Logon. Set `upstream.reset_on_logon: false` to disable the handshake.
 
 If the gateway logs `upstream automatic reset unconfirmed`, check the counterparty's actual session state before relying on replay. The peer may have reset even if its acknowledgement never arrived. Stop submissions and reconcile uncertain orders and fills with the counterparty. Never infer a permanent loss of history from a timeout or the text of a Logout.
 
@@ -87,7 +103,7 @@ FIX 4.4 only; identical XML dictionaries on both boundaries. Standard and custom
 
 Both network boundaries cap unread bytes before engine parsing. That cap also bounds read-ahead bursts; excessive bursts may cause disconnect even when individual messages are smaller than the limit. Downstream transport connections are capped at twice the number of enabled clients, with a minimum of two slots and a five-second initial read deadline. Established read inactivity has a 65-second bound and writes a five-second deadline, alongside FIX heartbeat handling.
 
-`upstream.reconnect_interval` controls the interval between attempts to reconnect to the counterparty, default `60s`, minimum `1s`. Earlier configurations without this field previously used one second. Each downstream FIX client controls its own reconnect interval; the gateway cannot schedule clients' outbound attempts. Concurrent connection caps do not limit attempt rate, so use network controls and monitor authentication failures.
+`upstream.reconnect_interval` controls the interval between ordinary attempts to reconnect to the counterparty, default `60s`, minimum `1s`. A provisional automatic reset uses a one-second retry delay. Each downstream FIX client controls its own reconnect interval; the gateway cannot schedule clients' outbound attempts. Concurrent connection caps do not limit attempt rate, so use network controls and monitor authentication failures.
 
 The allowlist supports at most 128 configured clients, including disabled entries. Older configuration files containing `service.max_clients` must remove that field; strict validation rejects it. The connection cap is calculated automatically.
 

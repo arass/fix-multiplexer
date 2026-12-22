@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strconv"
 	"sync"
 	"time"
 
@@ -121,6 +122,7 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 	if len(observer) > 0 && observer[0] != nil {
 		r.Observer = observer[0]
 	}
+	r.Observer.SetLevel(c.Logging.Level)
 	a.Observer = r.Observer
 	r.Pending = transport.NewPending(64<<20, 2<<20)
 	a.Pending = r.Pending
@@ -188,7 +190,12 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 		base: file.NewStoreFactory(u), stores: &r.stores, manager: r.Stores, window: c.Retention.UpstreamWindow,
 		reset: a.upstreamReset, lifecycleReset: c.Upstream.ResetOnLogon == "true" || c.Upstream.ResetOnLogout || c.Upstream.ResetOnDisconnect,
 	}
-	r.initiator, err = quickfix.NewInitiator(a, upstreamStores, u, logFactory{recorder: r.Observer, pool: r.UpstreamTransport, pending: r.Pending})
+	redact := make(map[quickfix.Tag]bool)
+	for _, tag := range c.Logging.RedactTags {
+		n, _ := strconv.Atoi(tag) // validated by Config.Validate
+		redact[quickfix.Tag(n)] = true
+	}
+	r.initiator, err = quickfix.NewInitiator(a, upstreamStores, u, logFactory{recorder: r.Observer, pool: r.UpstreamTransport, pending: r.Pending, upstream: a.upstreamReset, redact: redact})
 	if err != nil {
 		return nil, errors.New("cannot initialize upstream FIX session")
 	}
@@ -270,6 +277,11 @@ func (r *Runtime) Stop() error {
 func (r *Runtime) cleanup(started bool) error {
 	var failed bool
 	r.Router.Close()
+	if l := r.Application.reconnect; l != nil {
+		// Unblock a pending private handshake before waiting for the initiator.
+		close(l.stop)
+		l.Close()
+	}
 	if started {
 		r.initiator.Stop()
 		r.acceptor.Stop()

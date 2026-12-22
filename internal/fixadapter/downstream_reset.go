@@ -41,15 +41,25 @@ func validResetLogon(m *quickfix.Message, id quickfix.SessionID, now time.Time) 
 }
 
 func freshPeerMessage(m *quickfix.Message, id quickfix.SessionID, now time.Time) bool {
+	return peerMessageIssue(m, id, now) == ""
+}
+
+func peerMessageIssue(m *quickfix.Message, id quickfix.SessionID, now time.Time) string {
 	begin, _ := m.Header.GetString(8)
 	sender, _ := m.Header.GetString(49)
 	target, _ := m.Header.GetString(56)
 	stamp, err := m.Header.GetTime(52)
 	age := now.Sub(stamp)
 	dup, dupErr := m.Header.GetBool(43)
-	return begin == id.BeginString && sender == id.TargetCompID && target == id.SenderCompID &&
-		err == nil && age > -120*time.Second && age < 120*time.Second && !m.Header.Has(122) &&
-		(!m.Header.Has(43) || (dupErr == nil && !dup))
+	switch {
+	case begin != id.BeginString || sender != id.TargetCompID || target != id.SenderCompID:
+		return "session_mismatch"
+	case err != nil || age <= -120*time.Second || age >= 120*time.Second:
+		return "invalid_sending_time"
+	case m.Header.Has(122) || (m.Header.Has(43) && (dupErr != nil || dup)):
+		return "replay_or_invalid_duplicate_flag"
+	}
+	return ""
 }
 
 // The client always initiates Logon. A low sequence alone must never

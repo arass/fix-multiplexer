@@ -14,13 +14,15 @@ type logFactory struct {
 	recorder *observability.Recorder
 	pool     *transport.Pool
 	pending  *transport.Pending
+	upstream *upstreamReset
+	redact   map[quickfix.Tag]bool
 }
 
 func (f logFactory) Create() (quickfix.Log, error) {
 	return &engineLog{recorder: f.recorder, pool: f.pool, pending: f.pending}, nil
 }
 func (f logFactory) CreateSessionLog(id quickfix.SessionID) (quickfix.Log, error) {
-	return &engineLog{recorder: f.recorder, id: id.String(), pool: f.pool, pending: f.pending}, nil
+	return &engineLog{recorder: f.recorder, id: id.String(), pool: f.pool, pending: f.pending, upstream: f.upstream, redact: f.redact}, nil
 }
 
 type engineLog struct {
@@ -28,16 +30,24 @@ type engineLog struct {
 	id       string
 	pool     *transport.Pool
 	pending  *transport.Pending
+	upstream *upstreamReset
+	redact   map[quickfix.Tag]bool
 }
 
 func (l *engineLog) OnIncoming(b []byte) {
 	if l.pool != nil {
 		l.pool.Consume(l.id, len(b))
 	}
+	if l.upstream != nil && (l.recorder.DebugEnabled() || l.upstream.requested) {
+		l.adminFrame(b, true)
+	}
 }
 func (l *engineLog) OnOutgoing(b []byte) {
 	if l.pending != nil {
 		l.pending.Sent(b)
+	}
+	if l.upstream != nil && l.recorder.DebugEnabled() {
+		l.adminFrame(b, false)
 	}
 }
 func (l *engineLog) OnEvent(format string)                    { l.event(format) }

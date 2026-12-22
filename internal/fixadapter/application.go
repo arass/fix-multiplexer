@@ -25,6 +25,7 @@ type Application struct {
 	Router                                   *gateway.Router
 	Upstream                                 quickfix.SessionID
 	upstreamReset                            *upstreamReset
+	reconnect                                *reconnectListener
 	upstreamDialFailed                       atomic.Bool
 	downstreamReset                          config.LogonReset
 	transport                                *transport.Pool
@@ -84,6 +85,9 @@ func (a *Application) OnLogout(id quickfix.SessionID) {
 		a.Observer.ClientResetRejected(id.String(), s.clientNumber, "Client reset unconfirmed. Check both stores before resuming")
 	}
 	if id == a.Upstream && a.upstreamReset != nil {
+		if a.reconnect != nil {
+			a.reconnect.schedule(a.upstreamReset.retry)
+		}
 		if a.upstreamReset.awaiting && !a.upstreamReset.retry && !a.upstreamReset.requested && !a.upstreamDialFailed.Load() {
 			a.Observer.UpstreamFailure(id.String(), "logon", "No successful FIX Logon. Verify session IDs, credentials and sequence state with the counterparty")
 		}

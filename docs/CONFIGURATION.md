@@ -27,7 +27,7 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `upstream.host`, `upstream.port` | Required counterparty host and port. |
 | `upstream.sender_comp_id`, `upstream.target_comp_id` | Required gateway and counterparty identities. |
 | `upstream.store_dir`, `downstream.store_dir` | Required distinct durable store directories. |
-| `upstream.reconnect_interval` | `60s`; at least `1s`. |
+| `upstream.reconnect_interval` | Ordinary retries default to `60s`, minimum `1s`. A provisional automatic reset retries once after `1s`. |
 | `upstream.reset_on_logon` | Defaults to `auto`, or `false` if logout or disconnect resets are enabled. Also accepts `true`. See [upstream sequence resets](#upstream-sequence-resets). |
 | `upstream.reset_on_logout` | `false` by default. Enable to reset when the engine processes a FIX Logout. |
 | `upstream.reset_on_disconnect` | `false` by default. Enable to reset even on unexpected disconnects and failed handshakes. |
@@ -55,7 +55,8 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `retention.disk_warn_bytes`, `disk_limit_bytes` | `1073741824`, `2147483648`; storage warning and combined limit. |
 | `retention.session_limit_bytes` | `67108864`; per-session limit. |
 | `logging.mode` | `metadata`; only supported mode. |
-| `logging.redact_tags` | Empty; metadata mode omits all message bodies regardless of this list. |
+| `logging.level` | `info` by default. `debug` adds [upstream administrative diagnostics](OPERATIONS.md#diagnosing-a-failed-logon). `warn` and `error` raise the minimum severity. Restart to apply changes. |
+| `logging.redact_tags` | Empty by default. Listed FIX tags are also omitted from upstream debug fields. All levels exclude raw frames, credentials and free-form FIX text. |
 | `outputs` | Omitted: no file capture. Optional file subscribers with their own receive filters, bounded queues, size/day rotation and file-count retention. See [file output configuration](FILE_OUTPUTS.md). |
 
 ## Application validation
@@ -113,7 +114,7 @@ Validate the YAML with `-check-config`, then restart with the same session stora
 
 The upstream initiator tries normal recovery first by default. A confirmed reset starts both directions at 1 and ends FIX replay for the previous session. Reconcile outstanding orders and missing execution reports separately. Downstream sessions retain their independent sequence numbers.
 
-**Upgrade impact.** Existing deployments using `auto` now also request a reset after two qualifying low Logon replies. Set `upstream.reset_on_logon: false` if you must retain replay or the counterparty does not support the handshake. Omitting all three settings gives these defaults.
+**Upgrade impact.** In `auto`, a single fresh Logon at 1 when the gateway expects a higher number now triggers a one-second retry requesting a reset. The previous version waited for a second low reply. Set `upstream.reset_on_logon: false` if you must retain replay or the counterparty does not support the handshake. Omitting all three settings gives these defaults.
 
 ```yaml
   reset_on_logon: auto
@@ -123,9 +124,11 @@ The upstream initiator tries normal recovery first by default. A confirmed reset
 
 - `false` keeps normal recovery. The gateway declines unsolicited resets.
 - `true` tells QuickFIX/Go to reset before **every** upstream Logon attempt, including failed attempts. The old local history is lost before the peer can confirm. Use only by prior agreement.
-- `auto` starts with normal sequence recovery. A fresh peer reset signal (`141=Y`, `34=1`) or two consecutive qualifying low Logon replies trigger one reset request on the next connection.
+- `auto` starts with normal sequence recovery. A fresh peer reset signal (`141=Y`, `34=1`), an unexpectedly low Logon at 1, or two consecutive qualifying low Logons trigger one provisional request. A normal Logon at 1 when the gateway already expects 1 needs no recovery.
 
-For the two-reply trigger, the gateway must receive a valid ordinary Logon on each of two successive attempts. Both must come from the configured peer, have fresh and increasing sending times, carry no replay indicators and have positive sequence numbers below the same expected number. Absent tag 141 and `141=N` both count as ordinary replies. For example, if the gateway expects 4176 and receives 1 then 4, it requests a reset on attempt three. A missing or invalid reply breaks the pair. The normal reconnect interval still applies.
+Only fresh Logons from the configured peer without replay indicators qualify. Ordinary replies can omit 141 or carry `141=N`. If the gateway expects 4176 and receives 1, it requests a reset on the second connection. For other low numbers, such as 2775 and 2778, two successive replies with positive numbers below the same expected number and increasing sending times are required. A missing or invalid reply breaks that pair.
+
+A pending reset request uses a one-second reconnect delay. All other attempts use `upstream.reconnect_interval`. QuickFIX/Go keeps a fixed one-second retry timer in automatic mode. The private bridge waits out any remaining ordinary delay before the internal TLS handshake so the engine cannot start a Logon during that wait.
 
 The gateway stages its reset Logon (`141=Y`, `34=1`) in memory. It replaces durable history only after the engine accepts a fresh reply with the same flags. A refusal (including `141=N`), missing confirmation or interrupted connection preserves the old local history and resumes ordinary retries. Another automatic request requires an intervening successful Logon or process restart. A successful Logon clears pending and spent retries. Restart also clears the low-reply count.
 
@@ -186,7 +189,7 @@ The gateway initiates **one** FIX 4.4 session to your counterparty and accepts s
 3. In `downstream`, set `target_comp_id` to the gateway identity your clients will use as their TargetCompID. Add a distinct `sender_comp_id` under `clients` for each client's SenderCompID. The list supports up to 128 entries, including disabled clients; connection limits are calculated from enabled clients. Choose separate persistent `upstream.store_dir` and `downstream.store_dir` directories protected from other users; preserve them across restarts.
 4. Check `upstream.app_message_types` and `fanout.app_message_types` against the messages you need. The [example configuration](../config/example.yaml) lists the defaults and their meanings. Add other application types your counterparty uses, such as `Z` (Quote Cancel) in the appropriate direction. Unsupported downstream submissions receive a gateway-generated FIX error. Upstream types outside the fanout policy are dropped and counted.
 
-   Set `upstream.reconnect_interval` to control the delay between exchange connection attempts, for example `60s` or `1m`. The default is 60 seconds (previous versions retried after one second); the minimum is one second. The first attempt is immediate. This controls the gateway's outbound exchange session. Downstream developers initiate their own connections and set their reconnect intervals in their own FIX clients; the gateway's concurrent connection limits do not rate-limit repeated attempts.
+   Set `upstream.reconnect_interval` to control the delay between ordinary exchange connection attempts, for example `60s` or `1m`. The default is 60 seconds (previous versions retried after one second); the minimum is one second. The first attempt is immediate. A provisional automatic reset retries once after one second. This controls the gateway's outbound exchange session. Downstream developers initiate their own connections and set their reconnect intervals in their own FIX clients; the gateway's concurrent connection limits do not rate-limit repeated attempts.
 
 5. Validate and start the gateway:
 

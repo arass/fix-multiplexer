@@ -15,13 +15,49 @@ type failedResetStore struct{ quickfix.MessageStore }
 
 func (failedResetStore) Reset() error { return errors.New("synthetic store failure") }
 
+func TestUnexpectedOneRequiresFreshPeerLogon(t *testing.T) {
+	id := quickfix.SessionID{BeginString: "FIX.4.4", SenderCompID: "DEST", TargetCompID: "SOURCE"}
+	for _, name := range []string{"expected", "disabled", "stale", "replay", "wrong peer", "active", "spent", "wrong type"} {
+		t.Run(name, func(t *testing.T) {
+			store, now := testStore(t, 0)
+			if name != "expected" {
+				if err := store.SetNextTargetMsgSeqNum(9); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var logs bytes.Buffer
+			p := &upstreamReset{auto: name != "disabled", attempted: name == "spent", store: store, observer: observability.New(&logs), now: func() time.Time { return *now }}
+			p.outgoing(framed("A"))
+			reply := framed("A")
+			reply.Header.SetInt(34, 1)
+			switch name {
+			case "stale":
+				*now = now.Add(3 * time.Minute)
+			case "replay":
+				reply.Header.SetBool(43, true)
+			case "wrong peer":
+				reply.Header.SetString(49, "OTHER")
+			case "active":
+				if err := p.loggedOn(); err != nil {
+					t.Fatal(err)
+				}
+			case "wrong type":
+				reply.Header.SetString(35, "5")
+			}
+			if p.incoming(reply, id) != nil || p.retry || p.currentLow != nil {
+				t.Fatal("ineligible sequence 1 armed recovery")
+			}
+		})
+	}
+}
+
 func TestUpstreamLowLogonPair(t *testing.T) {
 	id := quickfix.SessionID{BeginString: "FIX.4.4", SenderCompID: "DEST", TargetCompID: "SOURCE"}
 	for _, tc := range []struct {
 		name string
 		want bool
 	}{
-		{"ordinary", true}, {"normal flag N", true}, {"both at one", true},
+		{"ordinary", true}, {"normal flag N", true}, {"second at one", true},
 		{"disabled", false}, {"lost connection", false}, {"wrong session", false},
 		{"replay", false}, {"original time", false}, {"stale", false},
 		{"same timestamp", false}, {"zero", false}, {"target changed", false},
@@ -36,7 +72,7 @@ func TestUpstreamLowLogonPair(t *testing.T) {
 			p := upstreamReset{auto: tc.name != "disabled", store: store, observer: observability.New(&logs), now: func() time.Time { return *now }}
 			p.outgoing(framed("A"))
 			first := framed("A")
-			first.Header.SetInt(34, 1)
+			first.Header.SetInt(34, 2)
 			if tc.name == "normal flag N" {
 				first.Body.SetBool(141, false)
 			}
@@ -56,7 +92,7 @@ func TestUpstreamLowLogonPair(t *testing.T) {
 			switch tc.name {
 			case "normal flag N":
 				second.Body.SetBool(141, false)
-			case "both at one":
+			case "second at one":
 				second.Header.SetInt(34, 1)
 			case "wrong session":
 				second.Header.SetString(49, "OTHER")
@@ -146,13 +182,12 @@ func TestLowLogonRetryRearmsOnlyAfterSuccess(t *testing.T) {
 	if err != nil || len(records) != 1 || !bytes.Equal(records[0], old) || store.NextTargetMsgSeqNum() != 4176 || store.NextSenderMsgSeqNum() != 2 {
 		t.Fatal("refusal lost durable history")
 	}
-	ordinary(2538, false)
+	ordinary(1, false)
 	ordinary(2541, false)
 	ordinary(4176, false)
-	ordinary(1, false)
+	ordinary(3, false)
 	ordinary(4176, false)
-	ordinary(1, false)
-	ordinary(4, true)
+	ordinary(1, true)
 }
 
 func TestResetCommitFailureBlocksRouting(t *testing.T) {
@@ -249,6 +284,7 @@ func TestAutoResetHandshake(t *testing.T) {
 		{"replayed", func(m *quickfix.Message) { m.Header.SetBool(43, true) }},
 		{"wrong sequence", func(m *quickfix.Message) { m.Header.SetInt(34, 77) }},
 		{"ordinary mismatch", func(m *quickfix.Message) { m.Body.Remove(141) }},
+		{"flag N", func(m *quickfix.Message) { m.Body.SetBool(141, false) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, now := testStore(t, 0)
@@ -277,13 +313,14 @@ func TestAutoResetHandshake(t *testing.T) {
 			if tc.change != nil {
 				tc.change(response)
 			}
-			if (p.incoming(response, id) == nil) != (tc.name == "ordinary mismatch") {
+			ordinary := tc.name == "ordinary mismatch" || tc.name == "flag N"
+			if (p.incoming(response, id) == nil) != ordinary {
 				t.Fatal("wrong initial Logon decision")
 			}
 			p.disconnected()
 			next := framed("A")
 			p.outgoing(next)
-			want := tc.name == "confirm" || tc.name == "lost" || tc.name == "declined"
+			want := tc.name == "confirm" || tc.name == "lost" || tc.name == "declined" || ordinary
 			if next.Body.Has(141) != want {
 				t.Fatal("incorrect reset retry")
 			}

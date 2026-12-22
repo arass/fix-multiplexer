@@ -142,6 +142,7 @@ type Retention struct {
 }
 
 type Logging struct {
+	Level      string   `yaml:"level"`
 	Mode       string   `yaml:"mode"`
 	RedactTags []string `yaml:"redact_tags"`
 }
@@ -159,6 +160,7 @@ func Defaults() Config {
 	c.Fanout = Fanout{Mode: "live-only", AppTypes: []string{"8", "9", "j", "W", "X", "Y", "y"}}
 	c.Retention = Retention{DownstreamWindow: 8 * time.Hour, IdleTTL: 8 * time.Hour, DiskWarnBytes: 1 << 30, DiskLimitBytes: 2 << 30, SessionLimitBytes: 64 << 20}
 	c.Logging.Mode = "metadata"
+	c.Logging.Level = "info"
 	return c
 }
 
@@ -334,6 +336,11 @@ func (c Config) Validate() error {
 	}
 	if c.Retention.DiskWarnBytes <= 0 || c.Retention.DiskLimitBytes <= c.Retention.DiskWarnBytes || c.Retention.SessionLimitBytes < int64(c.Service.MaxMessageBytes)*2 || c.Retention.SessionLimitBytes > c.Retention.DiskLimitBytes {
 		return invalid("retention storage budgets")
+	}
+	switch c.Logging.Level {
+	case "debug", "info", "warn", "error":
+	default:
+		return invalid("logging.level must be debug, info, warn or error")
 	}
 	if c.Logging.Mode != "metadata" {
 		return invalid("logging.mode must be metadata")

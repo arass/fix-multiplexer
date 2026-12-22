@@ -13,11 +13,12 @@ type upstreamLowLogon struct {
 	stamp    time.Time
 }
 
-// The upstream engine serializes Logon and disconnect callbacks. An explicit
-// reset signal or two consecutive low replies can arm one provisional retry.
+// The upstream engine serializes incoming frames, Logon and disconnect callbacks.
+// Only Logon decisions arm a retry. The diagnostic reason never affects policy.
 type upstreamReset struct {
 	auto, retry, attempted  bool
 	awaiting, requested     bool
+	unconfirmed             string
 	previousLow, currentLow *upstreamLowLogon
 	store                   *guardedStore
 	observer                *observability.Recorder
@@ -29,6 +30,7 @@ func (p *upstreamReset) outgoing(m *quickfix.Message) {
 	// more than one per attempt). A missing or rejected reply breaks the pair.
 	p.previousLow, p.currentLow = p.currentLow, nil
 	p.awaiting = true
+	p.unconfirmed = "no_inbound_frame"
 	if p.retry {
 		p.retry, p.attempted = false, true
 		// QuickFIX/Go calls Reset before sending 141=Y. Give it a temporary
@@ -45,6 +47,7 @@ func (p *upstreamReset) outgoing(m *quickfix.Message) {
 func (p *upstreamReset) incoming(m *quickfix.Message, id quickfix.SessionID) quickfix.MessageRejectError {
 	reset, flagErr := m.Body.GetBool(141)
 	if m.Body.Has(141) && flagErr != nil {
+		p.unconfirmed = "invalid_reset_flag"
 		return flagErr
 	}
 	if !reset && !p.requested {
@@ -57,10 +60,24 @@ func (p *upstreamReset) incoming(m *quickfix.Message, id quickfix.SessionID) qui
 		}
 		return nil
 	}
-	if reset && p.awaiting && validResetLogon(m, id, p.now()) {
-		if p.requested {
-			return nil
-		}
+	seq, _ := m.Header.GetInt(34)
+	switch issue := peerMessageIssue(m, id, p.now()); {
+	case !p.awaiting:
+		p.observer.Operational("upstream live reset Logon declined")
+	case !m.Body.Has(141):
+		p.unconfirmed = "missing_reset_flag"
+	case !reset:
+		p.unconfirmed = "reset_flag_no"
+	case !m.IsMsgTypeOf("A"):
+		p.unconfirmed = "invalid_reset_logon"
+	case seq != 1:
+		p.unconfirmed = "reset_sequence_not_one"
+	case issue != "":
+		p.unconfirmed = issue
+	case p.requested:
+		p.unconfirmed = "engine_did_not_accept_logon"
+		return nil
+	default:
 		if p.auto && !p.attempted {
 			p.retry = true
 			p.observer.Operational("upstream signaled reset, retrying once on next connection")
@@ -80,6 +97,11 @@ func (p *upstreamReset) lowReply(m *quickfix.Message, id quickfix.SessionID, exp
 		return check
 	}
 	stamp, _ := m.Header.GetTime(52)
+	if seq == 1 {
+		p.retry = true
+		p.observer.Operational("upstream Logon restarted at 1, requesting reset once on next connection")
+		return "Waiting for a confirmed upstream reset on the next connection"
+	}
 	if prev := p.previousLow; prev != nil && prev.expected == expected {
 		if !stamp.After(prev.stamp) {
 			return check
@@ -113,6 +135,7 @@ func (p *upstreamReset) loggedOn() error {
 			s.trial = nil
 			return s.MessageStore.SaveMessageAndIncrNextSenderMsgSeqNum(1, records[0])
 		}); err != nil {
+			p.observer.OperationalError("upstream reset confirmed but durable commit failed, check store before restarting")
 			return err
 		}
 	}
@@ -124,7 +147,9 @@ func (p *upstreamReset) loggedOn() error {
 func (p *upstreamReset) disconnected() {
 	if p.auto && p.requested {
 		p.store.discardTrial()
-		p.observer.Operational("upstream automatic reset unconfirmed, verify peer state before relying on recovery")
+		if p.awaiting {
+			p.observer.ResetUnconfirmed(p.store.id, p.unconfirmed)
+		}
 	}
 	p.awaiting, p.requested = false, false
 }

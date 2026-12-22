@@ -1,6 +1,8 @@
 # Acceptance evidence and remaining work
 
-Upstream recovery tests exercise two successive low replies (1 and 4, expected 4176) on separate loopback connections. `TestUpstreamResetOnWire` checks confirmation, refusal, disconnection and subsequent ordinary recovery. `TestUpstreamLowLogonPair` and `TestLowLogonRetryRearmsOnlyAfterSuccess` cover eligibility, preserved replay records and clearing retry state. Live counterparty behavior remains unverified.
+`TestUpstreamResetOnWire` checks a fresh unexpected 1 with a 60-second ordinary interval, two successive low replies above 1, confirmation, refusal, disconnection and subsequent ordinary recovery. It verifies final outbound reset metadata and distinguishes a missing flag, early Logout and silent disconnect. `TestUnexpectedOneRequiresFreshPeerLogon`, `TestUpstreamLowLogonPair` and `TestLowLogonRetryRearmsOnlyAfterSuccess` cover eligibility, preserved replay records and clearing retry state. `TestUpstreamAdminDiagnostics` and `TestLiveAdminDebugMetadata` check redaction and failure categories. Live counterparty behavior remains unverified.
+
+The December 22 recovery and diagnostics checks passed formatting, vet, unit tests, Linux race tests including socket integration, the routing soak and the six-package coverage gate (FIX adapter 91.3% on Linux). The local runtime image passed configuration validation and the offline three-client demo. With debug logging enabled and the upstream unreachable, the container emitted a separate transport warning and outbound Logon event, passed the live probe and stopped during backoff.
 
 `TestApplicationValidation` checks mode selection. The `TestProxy` cases cover scalar extensions, missing business fields, duplicate fields, malformed groups, header values and Logon requirements. `TestExtendedOrderSessions` compares default proxy and strict modes, including a genuine upstream ResendRequest for a two-leg order in proxy mode.
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fix-multiplexer/internal/config"
+	"fix-multiplexer/internal/observability"
 	"github.com/quickfixgo/quickfix"
 )
 
@@ -24,6 +25,7 @@ func TestUpstreamResetOnWire(t *testing.T) {
 		logout, disconnect bool
 	}{
 		{"confirmed", "", false, false},
+		{"restart at one", "auto", false, false},
 		{"low replies", "", false, false},
 		{"low then declined", "auto", false, false},
 		{"low then disconnected", "auto", false, false},
@@ -54,7 +56,12 @@ func TestUpstreamResetOnWire(t *testing.T) {
 			}
 			c.Upstream.ResetOnLogout = tc.logout
 			c.Upstream.ResetOnDisconnect = tc.disconnect
-			r, err := New(c)
+			if tc.name == "restart at one" {
+				c.Upstream.ReconnectInterval = time.Minute
+			}
+			c.Logging.Level = "debug"
+			var logs bytes.Buffer
+			r, err := New(c, observability.New(&logs))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,7 +77,27 @@ func TestUpstreamResetOnWire(t *testing.T) {
 			if err := r.Start(); err != nil {
 				t.Fatal(err)
 			}
-			defer r.Stop()
+			defer func() {
+				r.Stop()
+				check := func(want string) {
+					t.Helper()
+					if !bytes.Contains(logs.Bytes(), []byte(want)) {
+						t.Errorf("missing diagnostic %s", want)
+					}
+				}
+				switch tc.name {
+				case "restart at one", "confirmed":
+					check(`"direction":"outbound","msg_type":"A","sequence":1,"reset_flag":"Y"`)
+					check(`"phase":"reset","sequence":1,"reset_flag":"Y"`)
+				case "low then declined":
+					check(`"reason":"missing_reset_flag"`)
+				case "low then disconnected":
+					check(`"reason":"no_inbound_frame"`)
+				case "declined":
+					check(`"msg_type":"5","phase":"reset"`)
+					check(`"reason":"peer_logout"`)
+				}
+			}()
 			deadline, _ := ctx.Deadline()
 			accept := func(seq int, reset bool) net.Conn {
 				t.Helper()
@@ -132,10 +159,12 @@ func TestUpstreamResetOnWire(t *testing.T) {
 					} else {
 						first.Close()
 					}
+				case "restart at one":
+					reply(first, "A", 1, false)
 				case "low replies", "low then declined", "low then disconnected":
 					// Each failed ordinary Logon consumes a sender number for
 					// the Logon and one for the engine's low-sequence Logout.
-					reply(first, "A", 1, false)
+					reply(first, "A", 2, false)
 					reply(accept(44, false), "A", 4, false)
 				default:
 					reply(first, "A", 1, true)

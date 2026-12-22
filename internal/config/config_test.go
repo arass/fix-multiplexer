@@ -32,6 +32,27 @@ func TestSample(t *testing.T) {
 	}
 }
 
+func TestLoggingLevel(t *testing.T) {
+	data, err := os.ReadFile("../../config/example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, level := range []string{"", "debug", "info", "warn", "error", "raw"} {
+		line, want := "level: "+level, level
+		if level == "" {
+			line, want = "", "info"
+		}
+		c, err := Load(strings.NewReader(strings.Replace(string(data), "level: info", line, 1)))
+		if level == "raw" {
+			if err == nil || !strings.Contains(err.Error(), "logging.level") {
+				t.Fatal("accepted invalid level")
+			}
+		} else if err != nil || c.Logging.Level != want {
+			t.Fatalf("level %q: got %q, error %v", level, c.Logging.Level, err)
+		}
+	}
+}
+
 func TestOrderPolicyDefaultsAndOverrides(t *testing.T) {
 	data, err := os.ReadFile("../../config/example.yaml")
 	if err != nil {

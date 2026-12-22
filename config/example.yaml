@@ -25,17 +25,17 @@ upstream:
   fix_version: FIX.4.4 # both sides currently require FIX 4.4
   host: 127.0.0.1 # counterparty host
   port: 9880
-  reconnect_interval: 60s # wait between exchange reconnect attempts; default 60s
+  reconnect_interval: 60s # ordinary retries, minimum 1s. Auto reset retries once after 1s.
   # Upstream only. A reset restarts both counters at 1 and ends replay of
   # the previous session. Check your counterparty's policy before changing these.
   #
   # reset_on_logon: auto
-  #   auto (default)  Try normal recovery first. Request one reset on the
-  #                   next connection after a peer reset signal (141=Y, 34=1)
-  #                   or two consecutive fresh Logon replies below the same
-  #                   expected sequence. Keep local history until the peer
-  #                   confirms with 141=Y and 34=1. A disconnect, a single low
-  #                   reply or a Logout saying "sequence too low" is insufficient.
+  #   auto (default)  Try normal recovery first. Request one reset after a
+  #                   fresh Logon at 1 when expecting more, a peer reset signal
+  #                   (141=Y, 34=1), or two consecutive fresh low Logons
+  #                   against the same expected sequence. Retry after 1s.
+  #                   Keep local history until the peer confirms 141=Y, 34=1.
+  #                   Disconnects and Logout text alone never trigger resets.
   #   false           Decline peer reset requests and use normal FIX recovery.
   #   true            Clear local history BEFORE every Logon attempt, even
   #                   if the connection or authentication subsequently fails.
@@ -136,8 +136,12 @@ retention:
   disk_limit_bytes: 2147483648 # 2 GiB combined store budget
   session_limit_bytes: 67108864 # 64 MiB per session store budget
 logging:
-  mode: metadata # logs omit FIX message contents and credentials
-  # Sensitive tags; metadata mode omits all message bodies, not just these tags.
+  # debug adds upstream Logon, Logout, Reject, ResendRequest and SequenceReset
+  # metadata. info (default) includes session and application events. warn and
+  # error reduce output. Restart after changes. Routing filters are independent.
+  level: info
+  mode: metadata # no raw frames, credentials or free-form FIX text at any level
+  # Also omit listed fields from upstream debug metadata.
   redact_tags: ["89", "91", "96", "553", "554", "925", "1402", "1404"]
 # Optional file subscriber: add this top-level section to enable capture.
 # See docs/FILE_OUTPUTS.md. The dedicated directory contains sensitive FIX data.

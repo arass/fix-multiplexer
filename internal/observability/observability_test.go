@@ -13,6 +13,24 @@ import (
 	"fix-multiplexer/internal/fileoutput"
 )
 
+func TestLogThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		level string
+		count int
+	}{{"debug", 4}, {"info", 3}, {"warn", 2}, {"error", 1}} {
+		var out bytes.Buffer
+		r := New(&out)
+		r.SetLevel(tc.level)
+		r.UpstreamAdmin("synthetic", "inbound", "A")
+		r.Operational("started")
+		r.ResetUnconfirmed("synthetic", "peer_logout")
+		r.OperationalError("shutdown failed")
+		if strings.Count(out.String(), "\n") != tc.count || !strings.Contains(out.String(), "shutdown failed") {
+			t.Fatalf("wrong threshold %s", tc.level)
+		}
+	}
+}
+
 func TestMetadataNeverLogsPayloads(t *testing.T) {
 	var out bytes.Buffer
 	r := New(&out)
