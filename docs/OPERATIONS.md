@@ -38,11 +38,13 @@ The `upstream_admin` debug events record engine frames. Outbound means handed to
 
 | Message | Fields to compare |
 |---|---|
-| Logon (`A`) | `sequence` (34), inbound `expected`, `reset_flag` (141, including absent or invalid) and optional `next_expected` (789). In `phase=reset`, look for sequence 1 and Y, followed by a successful session event. A live reset Logon is declined unless [live upstream resets](CONFIGURATION.md#live-upstream-resets) are enabled. |
+| Logon (`A`) | `sequence` (34), inbound `expected`, `reset_flag` (141, including absent or invalid) and optional `next_expected` (789). For an automatic request, check for outbound 1 with Y, then inbound `phase=reset` at 1 with Y or absent and a successful session event. A live reset Logon is declined unless [live upstream resets](CONFIGURATION.md#live-upstream-resets) are enabled. |
 | Logout (`5`) or Reject (`3`) | `text_category` is a hint derived from tag 58. Unknown text becomes `other`. A Reject can include `reject_code`, `ref_tag` and `ref_seq`. A Logout can include `session_status`. |
 | SequenceReset (`4`) or ResendRequest (`2`) | Check `new_seq` and `gap_fill`, or `begin_seq` and `end_seq`. QuickFIX/Go handles these for the upstream session only. |
 
-At the default `info` level, an unconfirmed automatic reset includes a `reason`. For example, `peer_logout` or `peer_reject` means that message arrived while waiting for confirmation. `missing_reset_flag`, `reset_flag_no` and `reset_sequence_not_one` describe an incompatible Logon. `no_inbound_frame` means the engine observed no complete reply. It cannot distinguish a silent refusal from a network failure. Check for a transport failure at the same time. Share the filtered interval with the counterparty and ask them to verify the response and both expected counters. Return to `info` after troubleshooting.
+At `info`, look for `upstream automatic reset confirmed without tag 141` if the peer restarted at 1 without echoing the flag. The old replay history ends on confirmation. Verify `logged_on=true` and the next counters. An ordinary low Logon outside this handshake cannot confirm a reset.
+
+At the default `info` level, an unconfirmed automatic reset includes a `reason`. For example, `peer_logout` or `peer_reject` means that message arrived while waiting for confirmation. `reset_flag_no` indicates an explicit refusal. `reset_sequence_not_one` indicates an unexpected reply sequence. `reset_next_expected_mismatch` means tag 141 was omitted and the peer's tag 789 did not specify 2. `no_inbound_frame` means the engine observed no complete reply. It cannot distinguish a silent refusal from a network failure. Check for a transport failure at the same time. Share the filtered interval with the counterparty and ask them to verify the response and both expected counters. Return to `info` after troubleshooting.
 
 ## Recovery and eight-hour history
 

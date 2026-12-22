@@ -18,6 +18,7 @@ type upstreamLowLogon struct {
 type upstreamReset struct {
 	auto, retry, attempted  bool
 	awaiting, requested     bool
+	implicit                bool
 	unconfirmed             string
 	previousLow, currentLow *upstreamLowLogon
 	store                   *guardedStore
@@ -29,7 +30,7 @@ func (p *upstreamReset) outgoing(m *quickfix.Message) {
 	// Count outgoing Logons, not disconnect notifications (there can be
 	// more than one per attempt). A missing or rejected reply breaks the pair.
 	p.previousLow, p.currentLow = p.currentLow, nil
-	p.awaiting = true
+	p.awaiting, p.implicit = true, false
 	p.unconfirmed = "no_inbound_frame"
 	if p.retry {
 		p.retry, p.attempted = false, true
@@ -45,8 +46,9 @@ func (p *upstreamReset) outgoing(m *quickfix.Message) {
 }
 
 func (p *upstreamReset) incoming(m *quickfix.Message, id quickfix.SessionID) quickfix.MessageRejectError {
+	hasFlag := m.Body.Has(141)
 	reset, flagErr := m.Body.GetBool(141)
-	if m.Body.Has(141) && flagErr != nil {
+	if hasFlag && flagErr != nil {
 		p.unconfirmed = "invalid_reset_flag"
 		return flagErr
 	}
@@ -64,9 +66,9 @@ func (p *upstreamReset) incoming(m *quickfix.Message, id quickfix.SessionID) qui
 	switch issue := peerMessageIssue(m, id, p.now()); {
 	case !p.awaiting:
 		p.observer.Operational("upstream live reset Logon declined")
-	case !m.Body.Has(141):
+	case !hasFlag && !(p.auto && p.attempted && p.requested):
 		p.unconfirmed = "missing_reset_flag"
-	case !reset:
+	case hasFlag && !reset:
 		p.unconfirmed = "reset_flag_no"
 	case !m.IsMsgTypeOf("A"):
 		p.unconfirmed = "invalid_reset_logon"
@@ -75,6 +77,15 @@ func (p *upstreamReset) incoming(m *quickfix.Message, id quickfix.SessionID) qui
 	case issue != "":
 		p.unconfirmed = issue
 	case p.requested:
+		// Some peers honor our provisional reset without echoing 141. An
+		// explicit expectation for our next message must agree with the reset.
+		if !hasFlag && m.Body.Has(789) {
+			if next, err := m.Body.GetInt(789); err != nil || next != 2 {
+				p.unconfirmed = "reset_next_expected_mismatch"
+				break
+			}
+		}
+		p.implicit = !hasFlag
 		p.unconfirmed = "engine_did_not_accept_logon"
 		return nil
 	default:
@@ -120,13 +131,17 @@ func (p *upstreamReset) loggedOn() error {
 		// The engine accepted the reply and will advance the target counter
 		// after OnLogon. Commit the sanitized Logon before routing is enabled.
 		s := p.store
-		p.observer.Operational("upstream automatic reset confirmed, previous replay history will be lost")
+		if p.implicit {
+			p.observer.Operational("upstream automatic reset confirmed without tag 141, previous replay history will be lost")
+		} else {
+			p.observer.Operational("upstream automatic reset confirmed, previous replay history will be lost")
+		}
 		if err := s.commitUpstreamReset(); err != nil {
 			p.observer.OperationalError("upstream reset confirmed but durable commit failed, check store before restarting")
 			return err
 		}
 	}
-	p.retry, p.attempted, p.requested = false, false, false
+	p.retry, p.attempted, p.requested, p.implicit = false, false, false, false
 	p.previousLow, p.currentLow = nil, nil
 	return nil
 }
@@ -169,5 +184,5 @@ func (p *upstreamReset) disconnected() {
 			p.observer.ResetUnconfirmed(p.store.id, p.unconfirmed)
 		}
 	}
-	p.awaiting, p.requested = false, false
+	p.awaiting, p.requested, p.implicit = false, false, false
 }

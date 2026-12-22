@@ -99,8 +99,11 @@ func TestUpstreamResetOnWire(t *testing.T) {
 				case "restart at one", "confirmed":
 					check(`"direction":"outbound","msg_type":"A","sequence":1,"reset_flag":"Y"`)
 					check(`"phase":"reset","sequence":1,"reset_flag":"Y"`)
+				case "low replies":
+					check(`"phase":"reset","sequence":1,"reset_flag":"absent"`)
+					check("upstream automatic reset confirmed without tag 141")
 				case "low then declined":
-					check(`"reason":"missing_reset_flag"`)
+					check(`"reason":"reset_flag_no"`)
 				case "low then disconnected":
 					check(`"reason":"no_inbound_frame"`)
 				case "declined":
@@ -153,6 +156,8 @@ func TestUpstreamResetOnWire(t *testing.T) {
 				}
 				if reset {
 					m.Body.SetBool(141, true)
+				} else if tc.name == "low then declined" && typ == "A" && seq == 1 {
+					m.Body.SetBool(141, false)
 				}
 				if _, err := conn.Write(m.Bytes()); err != nil {
 					t.Fatal(err)
@@ -216,8 +221,8 @@ func TestUpstreamResetOnWire(t *testing.T) {
 				case "low replies", "low then declined", "low then disconnected":
 					// Each failed ordinary Logon consumes a sender number for
 					// the Logon and one for the engine's low-sequence Logout.
-					reply(first, "A", 2, false)
-					reply(accept(44, false), "A", 4, false)
+					reply(first, "A", 17, false)
+					reply(accept(44, false), "A", 20, false)
 				default:
 					reply(first, "A", 1, true)
 				}
@@ -249,7 +254,8 @@ func TestUpstreamResetOnWire(t *testing.T) {
 				return
 			}
 			defer second.Close()
-			reply(second, "A", 1, true)
+			// Some peers restart at 1 without echoing the requested flag.
+			reply(second, "A", 1, tc.name != "low replies")
 			waitLogged(t, ctx, r, 1)
 			reply(second, "1", 2, false)
 			heartbeat := readAdmin(t, bufio.NewReader(second))
@@ -257,6 +263,15 @@ func TestUpstreamResetOnWire(t *testing.T) {
 			ref, _ := heartbeat.Body.GetString(112)
 			if !heartbeat.IsMsgTypeOf("0") || seq != 2 || ref != "reset-check" {
 				t.Fatal("reset session did not resume at sequence 2")
+			}
+			if tc.name == "low replies" {
+				second.Close()
+				resumed := accept(3, false)
+				if store.NextTargetMsgSeqNum() != 3 {
+					t.Fatal("implicit confirmation did not persist the new counters")
+				}
+				reply(resumed, "A", 3, false)
+				waitLogged(t, ctx, r, 1)
 			}
 		})
 	}

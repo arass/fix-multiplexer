@@ -34,7 +34,11 @@ upstream:
   #                   fresh Logon at 1 when expecting more, a peer reset signal
   #                   (141=Y, 34=1), or two consecutive fresh low Logons
   #                   against the same expected sequence. Retry after 1s.
-  #                   Keep local history until the peer confirms 141=Y, 34=1.
+  #                   Only for our auto request, a fresh Logon at 34=1 can
+  #                   confirm with 141=Y or omit 141. An explicit 141=N
+  #                   refuses it. If 141 is absent and the peer supplies 789,
+  #                   it must expect our next message at 2. Confirmation
+  #                   replaces the previous upstream replay history.
   #                   Disconnects and Logout text alone never trigger resets.
   #   false           Decline resets at connection setup and use normal recovery.
   #   true            Clear local history BEFORE every Logon attempt, even

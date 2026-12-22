@@ -19,7 +19,7 @@ func TestUpstreamAdminDiagnostics(t *testing.T) {
 		value             string
 		want              string
 	}{
-		{"missing", "A", "missing_reset_flag", 789, "12", `"reset_flag":"absent","next_expected":12`},
+		{"conflicting next number", "A", "reset_next_expected_mismatch", 789, "12", `"reset_flag":"absent","next_expected":12`},
 		{"no", "A", "reset_flag_no", 141, "N", `"reset_flag":"N"`},
 		{"bad flag", "A", "invalid_reset_flag", 141, "private", `"reset_flag":"invalid"`},
 		{"wrong number", "A", "reset_sequence_not_one", 141, "Y", `"sequence":77`},

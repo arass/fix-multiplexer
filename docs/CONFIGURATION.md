@@ -115,7 +115,7 @@ Validate the YAML with `-check-config`, then restart with the same session stora
 
 The upstream initiator tries normal recovery first by default. A confirmed reset starts both directions at 1 and ends FIX replay for the previous session. Reconcile outstanding orders and missing execution reports separately. Downstream sessions retain their independent sequence numbers.
 
-**Upgrade impact.** In `auto`, a single fresh Logon at 1 when the gateway expects a higher number now triggers a one-second retry requesting a reset. The previous version waited for a second low reply. Set `upstream.reset_on_logon: false` to disable automatic resets during connection setup. To retain replay, also leave all other reset switches off. Defaults are shown below.
+**Upgrade impact.** In `auto`, an upstream peer can now confirm the gateway's reset request with a fresh sequence-1 Logon that omits tag 141. This ends the previous replay history. To preserve replay, set `upstream.reset_on_logon: false` and leave all other reset switches off. Defaults are shown below.
 
 ```yaml
   reset_on_logon: auto
@@ -132,7 +132,9 @@ Only fresh Logons from the configured peer without replay indicators qualify. Or
 
 A pending reset request uses a one-second reconnect delay. All other attempts use `upstream.reconnect_interval`. QuickFIX/Go keeps a fixed one-second retry timer in automatic mode. The private bridge waits out any remaining ordinary delay before the internal TLS handshake so the engine cannot start a Logon during that wait.
 
-The gateway stages its reset Logon (`141=Y`, `34=1`) in memory. It replaces durable history only after the engine accepts a fresh reply with the same flags. A refusal (including `141=N`), missing confirmation or interrupted connection preserves the old local history and resumes ordinary retries. Another automatic request requires an intervening successful Logon or process restart. A successful Logon clears pending and spent retries. Restart also clears the low-reply count.
+The gateway stages its automatic reset Logon (`141=Y`, `34=1`) in memory. Only a fresh, valid Logon from the configured peer on that attempt can confirm the reset. The reply must have `34=1` and either `141=Y` or no tag 141. If 141 is absent, an optional [NextExpectedMsgSeqNum (789)](https://www.fixtrading.org/wp-content/uploads/download-manager-files/FIX_Session_Layer_June_2020.pdf#page=23) must agree with the next outgoing number, 2. The gateway replaces durable history only after QuickFIX/Go accepts the Logon. Both directions continue at 2 without an additional TestRequest.
+
+A reply with `141=N`, a different sequence number, replay indicators, a stale timestamp or a mismatched session cannot confirm the reset. A refusal, missing reply or interruption before acceptance preserves the old local history and resumes ordinary retries. Another automatic request requires an intervening successful Logon or process restart. A successful Logon clears pending and spent retries. Restart also clears the low-reply count.
 
 An outage, retry count, gap size, missing replay, authentication error, Reject, or Logout text cannot trigger `auto`. A peer that only sends “sequence too low” or closes the connection requires operator coordination. Confirm that the peer supports this exchange and protect the connection against impersonation. Loss of confirmation can leave the two sides with different histories. A crash during the confirmed file-store reset can also require manual recovery.
 

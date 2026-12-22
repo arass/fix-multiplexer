@@ -272,13 +272,75 @@ func TestResetSettingsOnlyAffectUpstream(t *testing.T) {
 	}
 }
 
+func TestImplicitResetReplyRequiresValidAutomaticHandshake(t *testing.T) {
+	id := quickfix.SessionID{BeginString: "FIX.4.4", SenderCompID: "DEST", TargetCompID: "SOURCE"}
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"matching next number", ""},
+		{"forced", "missing_reset_flag"},
+		{"wrong sequence", "reset_sequence_not_one"},
+		{"wrong session", "session_mismatch"},
+		{"stale", "invalid_sending_time"},
+		{"replay", "replay_or_invalid_duplicate_flag"},
+		{"original time", "replay_or_invalid_duplicate_flag"},
+		{"wrong type", "invalid_reset_logon"},
+		{"invalid next number", "reset_next_expected_mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, now := testStore(t, 0)
+			if err := s.SetNextTargetMsgSeqNum(91); err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			auto := tc.name != "forced"
+			p := upstreamReset{auto: auto, retry: auto, store: s, observer: observability.New(&logs), now: func() time.Time { return *now }}
+			request := framed("A")
+			if !auto {
+				request.Body.SetBool(141, true)
+			}
+			p.outgoing(request)
+			reply := framed("A")
+			reply.Header.SetInt(34, 1)
+			switch tc.name {
+			case "matching next number":
+				reply.Body.SetInt(789, 2)
+			case "invalid next number":
+				reply.Body.SetString(789, "?")
+			case "wrong sequence":
+				reply.Header.SetInt(34, 2)
+			case "wrong session":
+				reply.Header.SetString(49, "OTHER")
+			case "stale":
+				*now = now.Add(3 * time.Minute)
+			case "replay":
+				reply.Header.SetBool(43, true)
+			case "original time":
+				reply.Header.SetString(122, "20260101-12:00:00.000")
+			case "wrong type":
+				reply.Header.SetString(35, "5")
+			}
+			err := p.incoming(reply, id)
+			if (err == nil) != (tc.want == "") || err != nil && p.unconfirmed != tc.want {
+				t.Fatalf("reply decision %v, reason %s", err, p.unconfirmed)
+			}
+			// Even a valid reply must wait for the engine's OnLogon callback.
+			p.disconnected()
+			if s.NextTargetMsgSeqNum() != 91 || p.implicit || p.retry || p.requested || p.awaiting {
+				t.Fatal("interrupted handshake changed history or leaked confirmation state")
+			}
+		})
+	}
+}
+
 func TestAutoResetHandshake(t *testing.T) {
 	id := quickfix.SessionID{BeginString: "FIX.4.4", SenderCompID: "DEST", TargetCompID: "SOURCE"}
 	for _, tc := range []struct {
 		name   string
 		change func(*quickfix.Message)
 	}{
-		{"confirm", nil}, {"lost", nil}, {"declined", nil}, {"disabled", nil}, {"active", nil},
+		{"confirm", nil}, {"implicit", nil}, {"lost", nil}, {"declined", nil}, {"disabled", nil}, {"active", nil},
 		{"wrong session", func(m *quickfix.Message) { m.Header.SetString(49, "OTHER") }},
 		{"stale", func(m *quickfix.Message) { m.Header.SetString(52, "20251231-11:59:00.000") }},
 		{"replayed", func(m *quickfix.Message) { m.Header.SetBool(43, true) }},
@@ -320,7 +382,7 @@ func TestAutoResetHandshake(t *testing.T) {
 			p.disconnected()
 			next := framed("A")
 			p.outgoing(next)
-			want := tc.name == "confirm" || tc.name == "lost" || tc.name == "declined" || ordinary
+			want := tc.name == "confirm" || tc.name == "implicit" || tc.name == "lost" || tc.name == "declined" || ordinary
 			if next.Body.Has(141) != want {
 				t.Fatal("incorrect reset retry")
 			}
@@ -336,9 +398,15 @@ func TestAutoResetHandshake(t *testing.T) {
 				if s.NextTargetMsgSeqNum() != 1 || s.NextSenderMsgSeqNum() != 2 {
 					t.Fatal("wrong provisional counters")
 				}
-				if tc.name == "confirm" {
+				if tc.name == "implicit" {
+					response.Body.Remove(141)
+				}
+				if tc.name == "confirm" || tc.name == "implicit" {
 					if p.incoming(response, id) != nil || p.loggedOn() != nil {
 						t.Fatal("confirmation failed")
+					}
+					if p.retry || p.attempted || p.requested || p.awaiting || p.implicit {
+						t.Fatal("successful reset left retry state armed")
 					}
 					records, err := s.GetMessages(1, 1)
 					if err != nil || len(records) != 1 || bytes.Equal(records[0], old) || bytes.Contains(records[0], []byte("synthetic-secret")) || s.NextTargetMsgSeqNum() != 1 {
@@ -347,7 +415,7 @@ func TestAutoResetHandshake(t *testing.T) {
 					return
 				}
 				if tc.name == "declined" {
-					response.Body.Remove(141)
+					response.Body.SetBool(141, false)
 					if p.incoming(response, id) == nil {
 						t.Fatal("accepted without confirmation")
 					}
