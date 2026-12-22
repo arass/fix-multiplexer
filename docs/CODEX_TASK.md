@@ -4,6 +4,8 @@
 
 Upstream Logon defaults to `auto`. Try normal recovery first. An explicit peer reset signal, one fresh unexpected restart at 1 or two consecutive valid low Logon replies can trigger one request after a one-second delay. Preserve ordinary reconnect timing. Log the outcome by default and expose upstream administrative metadata at debug level. Require explicit peer confirmation before replacing history. Unconditional lifecycle resets remain opt-in. See [upstream sequence resets](CONFIGURATION.md#upstream-sequence-resets) for trigger limits and configuration compatibility.
 
+Support opt-in peer-initiated live upstream resets. Default `allow_live_reset` to false, keep it independent of reconnect behavior, protect pending orders, pause routing during the acknowledgement and preserve independent downstream sessions. Record local handoff and failure limitations.
+
 Downstream Logon also defaults to `auto`. Accept a fresh, explicit reset request only for the connecting client's own usable session after the configured access checks. Preserve ordinary recovery on the first low Logon. On a second consecutive eligible mismatch, offer one reset and verify the new sequence before enabling routing. Clear retry state on success. See [gateway diagnostics](OPERATIONS.md#diagnosing-a-failed-logon).
 
 The per-client subscriber task and its acceptance checks are tracked in `docs/CODEX_PER_CLIENT_DROP_COPY.md`; see `docs/IMPLEMENTATION_STATUS.md` for current progress.

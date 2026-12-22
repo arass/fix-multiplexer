@@ -22,8 +22,11 @@ func TestPendingBudgetsAndCredits(t *testing.T) {
 	}
 	p.Sent(first)
 	p.Sent(first)
+	if p.HasSession("A") || !p.HasSession("B") {
+		t.Fatal("handoff affected a different session's reset eligibility")
+	}
 	p.Sent(second)
-	if p.Usage() != 0 {
+	if p.HasSession("B") || p.Usage() != 0 {
 		t.Fatal("credit leak")
 	}
 	p = NewPending(1000, 150)

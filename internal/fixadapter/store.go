@@ -87,6 +87,13 @@ func (s *guardedStore) SaveMessageAndIncrNextSenderMsgSeqNum(n int, b []byte) er
 		defer s.mu.Unlock()
 		return offer.save(n, stored, resetLogon)
 	}
+	if live, ok := s.trial.(*liveTrial); ok {
+		defer s.mu.Unlock()
+		if !resetLogon || n != 1 || live.NextSenderMsgSeqNum() != 1 {
+			return errLiveReset
+		}
+		return live.SaveMessageAndIncrNextSenderMsgSeqNum(n, stored)
+	}
 	s.mu.Unlock()
 	return s.write(int64(len(stored)+160), func() error {
 		if s.trial != nil {
@@ -148,6 +155,13 @@ func (s *guardedStore) IncrNextTargetMsgSeqNum() error {
 		defer s.mu.Unlock()
 		return offer.consumeLogon()
 	}
+	if live, ok := s.trial.(*liveTrial); ok {
+		defer s.mu.Unlock()
+		if live.NextSenderMsgSeqNum() != 2 || live.NextTargetMsgSeqNum() != 1 {
+			return errLiveReset
+		}
+		return live.IncrNextTargetMsgSeqNum()
+	}
 	s.mu.Unlock()
 	return s.write(32, s.MessageStore.IncrNextTargetMsgSeqNum)
 }
@@ -155,6 +169,9 @@ func (s *guardedStore) SetNextSenderMsgSeqNum(n int) error {
 	return s.write(32, func() error { return s.MessageStore.SetNextSenderMsgSeqNum(n) })
 }
 func (s *guardedStore) SetNextTargetMsgSeqNum(n int) error {
+	if s.liveTrialActive() {
+		return errLiveReset
+	}
 	return s.write(32, func() error { return s.MessageStore.SetNextTargetMsgSeqNum(n) })
 }
 
@@ -184,6 +201,9 @@ func (s *guardedStore) Refresh() error {
 	return nil
 }
 func (s *guardedStore) IterateMessages(begin, end int, cb func([]byte) error) error {
+	if s.liveTrialActive() {
+		return errLiveReset
+	}
 	if !s.manager.CanUse(s.id) {
 		return retention.ErrStorage
 	}

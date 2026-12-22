@@ -74,10 +74,12 @@ func settingsWithPaths(c config.Config, paths map[quickfix.SessionID]string) (*q
 	return u, d, nil
 }
 
+const heartbeatSeconds = 30
+
 func baseSettings() *quickfix.Settings {
 	s := quickfix.NewSettings()
 	g := s.GlobalSettings()
-	for k, v := range map[string]string{"BeginString": "FIX.4.4", "HeartBtInt": "30", "LogonTimeout": "5", "LogoutTimeout": "1", "ResetOnLogon": "N", "ResetOnLogout": "N", "ResetOnDisconnect": "N", "FileStoreSync": "Y", "ValidateUserDefinedFields": "N", "ValidateFieldsOutOfOrder": "Y", "RejectInvalidMessage": "Y", "SocketTimeout": "5s"} {
+	for k, v := range map[string]string{"BeginString": "FIX.4.4", "HeartBtInt": strconv.Itoa(heartbeatSeconds), "LogonTimeout": "5", "LogoutTimeout": "1", "ResetOnLogon": "N", "ResetOnLogout": "N", "ResetOnDisconnect": "N", "FileStoreSync": "Y", "ValidateUserDefinedFields": "N", "ValidateFieldsOutOfOrder": "Y", "RejectInvalidMessage": "Y", "SocketTimeout": "5s"} {
 		g.Set(k, v)
 	}
 	// No StartTime/EndTime: engine has no daily session boundary, preserving

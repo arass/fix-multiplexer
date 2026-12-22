@@ -104,6 +104,31 @@ func TestApplicationValidation(t *testing.T) {
 	}
 }
 
+func TestAllowLiveReset(t *testing.T) {
+	data, err := os.ReadFile("../../config/example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		section, value   string
+		enabled, invalid bool
+	}{
+		{"upstream", "", false, false}, {"upstream", "false", false, false},
+		{"upstream", "true", true, false}, {"upstream", "auto", false, true},
+		{"downstream", "true", false, true},
+	} {
+		input := string(data)
+		if tc.value != "" {
+			key := "\n" + tc.section + ":"
+			input = strings.Replace(input, key, key+"\n  allow_live_reset: "+tc.value, 1)
+		}
+		c, err := Load(strings.NewReader(input))
+		if (err != nil) != tc.invalid || !tc.invalid && (c.Upstream.AllowLiveReset != tc.enabled || c.Upstream.ResetOnLogon != "auto") {
+			t.Fatalf("live reset option %v: %v", tc, err)
+		}
+	}
+}
+
 func TestUpstreamResetPolicies(t *testing.T) {
 	data, err := os.ReadFile("../../config/example.yaml")
 	if err != nil {

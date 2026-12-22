@@ -28,6 +28,7 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `upstream.sender_comp_id`, `upstream.target_comp_id` | Required gateway and counterparty identities. |
 | `upstream.store_dir`, `downstream.store_dir` | Required distinct durable store directories. |
 | `upstream.reconnect_interval` | Ordinary retries default to `60s`, minimum `1s`. A provisional automatic reset retries once after `1s`. |
+| `upstream.allow_live_reset` | `false`. Accept a negotiated [peer-initiated live reset](#live-upstream-resets) on an established connection. Independent of `reset_on_logon`. |
 | `upstream.reset_on_logon` | Defaults to `auto`, or `false` if logout or disconnect resets are enabled. Also accepts `true`. See [upstream sequence resets](#upstream-sequence-resets). |
 | `upstream.reset_on_logout` | `false` by default. Enable to reset when the engine processes a FIX Logout. |
 | `upstream.reset_on_disconnect` | `false` by default. Enable to reset even on unexpected disconnects and failed handshakes. |
@@ -114,15 +115,16 @@ Validate the YAML with `-check-config`, then restart with the same session stora
 
 The upstream initiator tries normal recovery first by default. A confirmed reset starts both directions at 1 and ends FIX replay for the previous session. Reconcile outstanding orders and missing execution reports separately. Downstream sessions retain their independent sequence numbers.
 
-**Upgrade impact.** In `auto`, a single fresh Logon at 1 when the gateway expects a higher number now triggers a one-second retry requesting a reset. The previous version waited for a second low reply. Set `upstream.reset_on_logon: false` if you must retain replay or the counterparty does not support the handshake. Omitting all three settings gives these defaults.
+**Upgrade impact.** In `auto`, a single fresh Logon at 1 when the gateway expects a higher number now triggers a one-second retry requesting a reset. The previous version waited for a second low reply. Set `upstream.reset_on_logon: false` to disable automatic resets during connection setup. To retain replay, also leave all other reset switches off. Defaults are shown below.
 
 ```yaml
   reset_on_logon: auto
+  allow_live_reset: false
   reset_on_logout: false
   reset_on_disconnect: false
 ```
 
-- `false` keeps normal recovery. The gateway declines unsolicited resets.
+- `false` keeps normal recovery during connection setup. The gateway declines unsolicited reset requests during that handshake.
 - `true` tells QuickFIX/Go to reset before **every** upstream Logon attempt, including failed attempts. The old local history is lost before the peer can confirm. Use only by prior agreement.
 - `auto` starts with normal sequence recovery. A fresh peer reset signal (`141=Y`, `34=1`), an unexpectedly low Logon at 1, or two consecutive qualifying low Logons trigger one provisional request. A normal Logon at 1 when the gateway already expects 1 needs no recovery.
 
@@ -135,6 +137,18 @@ The gateway stages its reset Logon (`141=Y`, `34=1`) in memory. It replaces dura
 An outage, retry count, gap size, missing replay, authentication error, Reject, or Logout text cannot trigger `auto`. A peer that only sends “sequence too low” or closes the connection requires operator coordination. Confirm that the peer supports this exchange and protect the connection against impersonation. Loss of confirmation can leave the two sides with different histories. A crash during the confirmed file-store reset can also require manual recovery.
 
 If either logout or disconnect reset is enabled, an omitted `reset_on_logon` defaults to `false` for compatibility. Explicit `auto` conflicts with either switch enabled and fails validation. With any unconditional reset enabled, QuickFIX/Go sends `141=Y` when both counters are at 1, including on a fresh store. The peer must confirm the request with `141=Y` and `34=1`.
+
+### Live upstream resets
+
+Keep `upstream.allow_live_reset` off unless both sides agree on the reset time and that the counterparty initiates it. See [FIX Session Layer §4.4.2](https://www.fixtrading.org/wp-content/uploads/download-manager-files/FIX_Session_Layer_June_2020.pdf#page=25). Secure the connection with verified TLS or a trusted private tunnel. The gateway relies on the established session and configured peer identity. A CompID alone cannot authenticate a network peer.
+
+With this switch on, a fresh upstream Logon (`35=A`, `34=1`, `141=Y`) can restart both sequence streams on the same connection. The switch acts independently of `reset_on_logon`, including when that option is false. The gateway never initiates a scheduled live reset. A bare sequence 1 during normal traffic cannot trigger it. QuickFIX/Go continues to handle SequenceReset (`35=4`) separately.
+
+1. The peer's sending time must be within 120 seconds of the gateway clock and newer than the establishment Logon and prior accepted live reset. The gateway checks session identity and rejects replay indicators.
+2. The gateway pauses upstream routing and rejects new submissions with a gateway error. It invalidates queued work from the previous session generation and waits for a send already in progress. It declines the reset if an upstream application frame still awaits the engine writer, Logout has begun or the gateway has requested a resend on this connection. QuickFIX/Go does not expose when its buffer of out-of-order messages has drained, so the resend safeguard lasts until reconnect.
+3. QuickFIX/Go queues a credential-free Logon acknowledgement at 1 with `141=Y`. The gateway stages it in memory. Once the engine hands that acknowledgement to its writer, the gateway replaces upstream replay history and resumes routing with both next numbers at 2. Downstream sessions keep their counters and stores.
+
+A disconnect before writer handoff discards the staged reset. Separate unconditional lifecycle reset options still apply. A write failure or crash during commit can require manual recovery. Writer handoff cannot prove delivery to the peer. Coordinate a quiet window with no outstanding traffic and reconcile uncertain orders and fills if interrupted. See [operations](OPERATIONS.md#diagnosing-a-failed-logon).
 
 ## Downstream sequence resets
 

@@ -55,6 +55,36 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 	}
 }
 
+func TestPauseUpstreamDrainsExistingSend(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	g, registry := setup(t, func(Message, string) error {
+		close(started)
+		<-release
+		return nil
+	})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	first, paused := make(chan error, 1), make(chan error, 1)
+	go func() { first <- g.Submit("a", &testMessage{typ: "D"}) }()
+	receive(t, started)
+	_, changed := registry.Watch()
+	go func() { paused <- g.PauseUpstream() }()
+	receive(t, changed)
+	if g.Ready() || !errors.Is(g.Submit("b", &testMessage{typ: "D"}), ErrUnavailable) {
+		t.Fatal("accepted order during reset")
+	}
+	select {
+	case <-paused:
+		t.Fatal("pause completed before existing send")
+	default:
+	}
+	unblock()
+	if receive(t, first) != nil || receive(t, paused) != nil {
+		t.Fatal("existing send failed")
+	}
+}
+
 func TestForwardPolicyAndFailure(t *testing.T) {
 	sent := make(chan delivery, 10)
 	g, r := setup(t, func(m Message, id string) error { sent <- delivery{id, m}; return nil })

@@ -50,3 +50,10 @@ func (p *Pending) Sent(b []byte) {
 	}
 }
 func (p *Pending) Usage() int64 { p.mu.Lock(); defer p.mu.Unlock(); return p.used }
+
+// HasSession reports application frames still awaiting engine writer handoff.
+func (p *Pending) HasSession(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sessions[id] != 0
+}

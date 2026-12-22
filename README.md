@@ -11,6 +11,8 @@ Each client has its own FIX session, sequence numbers and resend history. The ga
 
 Both sides default to normal recovery first. An unexpectedly low upstream Logon at 1 can trigger one [automatic reset request](docs/CONFIGURATION.md#upstream-sequence-resets) after one second. Use `logging.level: debug` for upstream session diagnostics. Two consecutive low client Logons can trigger a reset offer and end that client's prior replay history. See [downstream reset options](docs/CONFIGURATION.md#downstream-sequence-resets) and [Logon diagnostics](docs/OPERATIONS.md#diagnosing-a-failed-logon) before upgrading.
 
+[Live upstream resets](docs/CONFIGURATION.md#live-upstream-resets) are disabled by default. Enable `upstream.allow_live_reset` only by agreement with the counterparty. A successful reset ends the previous upstream replay history.
+
 - Share one counterparty session across applications, developers or test harnesses.
 - Configure message types globally and per client. A read-only subscriber cannot submit application messages upstream.
 - Receive a best-effort Drop Copy-style feed of messages actually supplied by the counterparty. This is not a venue-wide feed or authoritative audit trail.

@@ -64,6 +64,7 @@ func (p *LogonReset) UnmarshalYAML(n *yaml.Node) error {
 }
 
 type Upstream struct {
+	AllowLiveReset    bool          `yaml:"allow_live_reset,omitempty"`
 	ResetOnLogon      LogonReset    `yaml:"reset_on_logon,omitempty"`
 	ResetOnLogout     bool          `yaml:"reset_on_logout,omitempty"`
 	ResetOnDisconnect bool          `yaml:"reset_on_disconnect,omitempty"`

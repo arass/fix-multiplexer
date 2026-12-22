@@ -25,6 +25,7 @@ type Application struct {
 	Router                                   *gateway.Router
 	Upstream                                 quickfix.SessionID
 	upstreamReset                            *upstreamReset
+	live                                     *liveReset
 	reconnect                                *reconnectListener
 	upstreamDialFailed                       atomic.Bool
 	downstreamReset                          config.LogonReset
@@ -47,6 +48,10 @@ type Application struct {
 func (a *Application) OnCreate(id quickfix.SessionID) { a.created = append(a.created, id) }
 func (a *Application) OnLogon(id quickfix.SessionID) {
 	if id == a.Upstream && a.upstreamReset != nil {
+		if a.live != nil && a.upstreamReset.store.liveTrialActive() {
+			a.acknowledgeLiveReset()
+			return
+		}
 		if err := a.upstreamReset.loggedOn(); err != nil {
 			a.Stores.Fail()
 			a.Observer.EngineError(id.String())
@@ -85,6 +90,9 @@ func (a *Application) OnLogout(id quickfix.SessionID) {
 		a.Observer.ClientResetRejected(id.String(), s.clientNumber, "Client reset unconfirmed. Check both stores before resuming")
 	}
 	if id == a.Upstream && a.upstreamReset != nil {
+		if a.live != nil {
+			a.cancelLiveReset()
+		}
 		if a.reconnect != nil {
 			a.reconnect.schedule(a.upstreamReset.retry)
 		}
@@ -111,7 +119,19 @@ func (a *Application) ToAdmin(m *quickfix.Message, id quickfix.SessionID) {
 			m.Body.SetString(58, reason+". "+resetHint)
 		}
 	}
+	if id == a.Upstream && a.live != nil {
+		if m.IsMsgTypeOf("2") {
+			a.live.resend = true
+		}
+		if m.IsMsgTypeOf("5") {
+			a.live.closing = true
+		}
+	}
 	if id == a.Upstream && m.IsMsgTypeOf("A") {
+		if a.live != nil && a.upstreamReset.store.liveTrialActive() {
+			// Credential-free reply on an already established connection.
+			return
+		}
 		if a.upstreamReset != nil {
 			a.upstreamReset.outgoing(m)
 		}
@@ -166,6 +186,22 @@ func (a *Application) FromAdmin(m *quickfix.Message, id quickfix.SessionID) quic
 		return quickfix.RejectLogon{Text: "gateway: store unavailable or session retired"}
 	}
 	if id == a.Upstream {
+		if a.live != nil {
+			if a.upstreamReset.store.liveTrialActive() {
+				return quickfix.NewMessageRejectError("gateway: live reset pending", 5, nil)
+			}
+			if m.IsMsgTypeOf("A") {
+				if a.upstreamReset.awaiting {
+					// An echoed establishment Logon cannot later authorize a live reset.
+					stamp, _ := m.Header.GetTime(52)
+					if stamp.After(a.live.last) && freshPeerMessage(m, id, a.upstreamReset.now()) {
+						a.live.last = stamp
+					}
+				} else if reset, _ := m.Body.GetBool(141); reset {
+					return a.beginLiveReset(m)
+				}
+			}
+		}
 		if m.IsMsgTypeOf("A") && a.upstreamReset != nil {
 			return a.upstreamReset.incoming(m, id)
 		}
@@ -244,6 +280,9 @@ func (n upstreamRejectNotice) Clone() (gateway.Message, error) {
 	return &Message{out: m}, nil
 }
 func (a *Application) FromApp(m *quickfix.Message, id quickfix.SessionID) quickfix.MessageRejectError {
+	if id == a.Upstream && a.live != nil && a.upstreamReset.store.liveTrialActive() {
+		return reject(m, "gateway: live reset pending", 4)
+	}
 	if s := a.clientStores[id]; s != nil && s.recovery.testID != "" {
 		return reject(m, "gateway: reset not confirmed, submission not forwarded", 4)
 	}

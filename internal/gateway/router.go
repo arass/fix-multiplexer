@@ -53,17 +53,18 @@ type job struct {
 	bytes          int64
 }
 type Router struct {
-	options  Options
-	registry *sessions.Registry
-	sender   Sender
-	upstream chan job
-	clients  map[string]chan job
-	done     chan struct{}
-	mu       sync.RWMutex
-	stopped  bool
-	wg       sync.WaitGroup
-	used     atomic.Int64
-	Counters Counters
+	options     Options
+	registry    *sessions.Registry
+	sender      Sender
+	upstream    chan job
+	clients     map[string]chan job
+	done        chan struct{}
+	mu          sync.RWMutex
+	submissions sync.RWMutex
+	stopped     bool
+	wg          sync.WaitGroup
+	used        atomic.Int64
+	Counters    Counters
 }
 
 func New(o Options, r *sessions.Registry, s Sender) *Router {
@@ -119,12 +120,25 @@ func (g *Router) Submit(source string, m Message) error {
 	if !ok || !u.Enabled || !u.LoggedOn {
 		return fail(ErrUnavailable)
 	}
+	g.submissions.RLock()
+	defer g.submissions.RUnlock()
 	j := job{source: source, target: u.ID, generation: u.Generation, msg: m, reply: make(chan error, 1)}
 	if err := g.enqueue(g.upstream, j); err != nil {
 		g.Counters.Failed.Add(1)
 		return err
 	}
 	return <-j.reply
+}
+
+// PauseUpstream invalidates old queued jobs, then waits for any send already
+// past the worker's generation check. New submissions fail while paused.
+func (g *Router) PauseUpstream() error {
+	if err := g.registry.SetLoggedOn(g.options.Upstream, false); err != nil {
+		return err
+	}
+	g.submissions.Lock()
+	g.submissions.Unlock()
+	return nil
 }
 
 // Broadcast enqueues only for recipients live at receipt; generation checks prevent

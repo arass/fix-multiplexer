@@ -38,7 +38,7 @@ The `upstream_admin` debug events record engine frames. Outbound means handed to
 
 | Message | Fields to compare |
 |---|---|
-| Logon (`A`) | `sequence` (34), inbound `expected`, `reset_flag` (141, including absent or invalid) and optional `next_expected` (789). In `phase=reset`, look for sequence 1 and Y, followed by a successful session event. A live reset Logon is logged and declined. |
+| Logon (`A`) | `sequence` (34), inbound `expected`, `reset_flag` (141, including absent or invalid) and optional `next_expected` (789). In `phase=reset`, look for sequence 1 and Y, followed by a successful session event. A live reset Logon is declined unless [live upstream resets](CONFIGURATION.md#live-upstream-resets) are enabled. |
 | Logout (`5`) or Reject (`3`) | `text_category` is a hint derived from tag 58. Unknown text becomes `other`. A Reject can include `reject_code`, `ref_tag` and `ref_seq`. A Logout can include `session_status`. |
 | SequenceReset (`4`) or ResendRequest (`2`) | Check `new_seq` and `gap_fill`, or `begin_seq` and `end_seq`. QuickFIX/Go handles these for the upstream session only. |
 
@@ -49,6 +49,8 @@ At the default `info` level, an unconfirmed automatic reset includes a `reason`.
 The [upstream reset settings](CONFIGURATION.md#upstream-sequence-resets) default to normal recovery. A fresh unexpected restart at 1, an explicit peer reset signal during Logon, or two consecutive qualifying low Logon replies trigger one automatic reset request after one second. Look for `upstream automatic reset requested` and verify confirmation followed by a successful upstream Logon. Set `upstream.reset_on_logon: false` to disable the handshake.
 
 If the gateway logs `upstream automatic reset unconfirmed`, check the counterparty's actual session state before relying on replay. The peer may have reset even if its acknowledgement never arrived. Stop submissions and reconcile uncertain orders and fills with the counterparty. Never infer a permanent loss of history from a timeout or the text of a Logout.
+
+For a peer-initiated reset during an established session, look for `phase=session` and `reset_flag=Y` in debug logs. With `allow_live_reset` enabled, expect `upstream live reset staged` followed by a local acknowledgement and restored readiness. While paused, submissions receive an upstream-unavailable error. An acknowledgement that fails to reach the engine writer within five seconds triggers a socket close. If the gateway declines the request, QuickFIX/Go starts Logout. A subsequent Logon uses the configured reconnect policy. Confirm both counters and reconcile any orders in flight with the peer after an interruption or store error.
 
 For an optional file subscriber, see [file outputs](FILE_OUTPUTS.md). Monitor `fix_mux_file_output_healthy` and `fix_mux_file_output_dropped_total`; a `file_output_failed` event identifies a capture failure without logging its payload. Such failures make `/ready` false while existing FIX routing continues. A clean shutdown drains accepted capture work; a forced exit may leave queued data unwritten or a partial final record. Output-directory leases and retention are separate from FIX session stores. Preserve both kinds of data during recovery and remove a stale `.file-output.lock` only after confirming the previous process is gone.
 

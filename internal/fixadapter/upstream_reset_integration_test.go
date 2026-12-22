@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -25,6 +26,9 @@ func TestUpstreamResetOnWire(t *testing.T) {
 		logout, disconnect bool
 	}{
 		{"confirmed", "", false, false},
+		{"live", "false", false, false},
+		{"live send failure", "auto", false, false},
+		{"live disabled", "auto", false, false},
 		{"restart at one", "auto", false, false},
 		{"low replies", "", false, false},
 		{"low then declined", "auto", false, false},
@@ -56,6 +60,7 @@ func TestUpstreamResetOnWire(t *testing.T) {
 			}
 			c.Upstream.ResetOnLogout = tc.logout
 			c.Upstream.ResetOnDisconnect = tc.disconnect
+			c.Upstream.AllowLiveReset = tc.name == "live" || tc.name == "live send failure"
 			if tc.name == "restart at one" {
 				c.Upstream.ReconnectInterval = time.Minute
 			}
@@ -66,6 +71,11 @@ func TestUpstreamResetOnWire(t *testing.T) {
 				t.Fatal(err)
 			}
 			store := r.Application.upstreamReset.store
+			if tc.name == "live send failure" {
+				r.Application.sendAdmin = func(quickfix.Messagable, quickfix.SessionID) error {
+					return errors.New("synthetic queue failure")
+				}
+			}
 			if err := store.SetNextSenderMsgSeqNum(42); err != nil {
 				t.Fatal(err)
 			}
@@ -129,7 +139,11 @@ func TestUpstreamResetOnWire(t *testing.T) {
 				m.Header.SetString(49, c.Upstream.Target)
 				m.Header.SetString(56, c.Upstream.Sender)
 				m.Header.SetInt(34, seq)
-				m.Header.SetString(52, time.Now().UTC().Format("20060102-15:04:05.000"))
+				stamp := time.Now().UTC()
+				if seq == expected {
+					stamp = stamp.Add(-time.Second)
+				}
+				m.Header.SetString(52, stamp.Format("20060102-15:04:05.000"))
 				if typ == "A" {
 					m.Body.SetInt(98, 0)
 					m.Body.SetInt(108, 30)
@@ -147,6 +161,44 @@ func TestUpstreamResetOnWire(t *testing.T) {
 			if tc.name != "forced" {
 				first := accept(42, false)
 				switch tc.name {
+				case "live", "live disabled", "live send failure":
+					reply(first, "A", expected, false)
+					waitLogged(t, ctx, r, 1)
+					reader := bufio.NewReader(first)
+					reply(first, "A", 1, true)
+					if tc.name == "live send failure" {
+						resumed := accept(43, false)
+						if !r.Stores.Healthy() || store.NextTargetMsgSeqNum() != expected+1 {
+							t.Fatal("failed live reply lost durable state")
+						}
+						reply(resumed, "A", expected+1, false)
+						waitLogged(t, ctx, r, 1)
+						return
+					}
+					ack := readAdmin(t, reader)
+					if tc.name == "live disabled" {
+						if !ack.IsMsgTypeOf("5") || store.NextTargetMsgSeqNum() != expected+1 {
+							t.Fatal("unsolicited live request reset a disabled session")
+						}
+						return
+					}
+					seq, _ := ack.Header.GetInt(34)
+					flag, _ := ack.Body.GetBool(141)
+					if !ack.IsMsgTypeOf("A") || !flag || seq != 1 || ack.Body.Has(553) || ack.Body.Has(554) {
+						t.Fatal("missing live reset acknowledgement on original socket")
+					}
+					reply(first, "1", 2, false)
+					heartbeat := readAdmin(t, reader)
+					n, _ := heartbeat.Header.GetInt(34)
+					if !heartbeat.IsMsgTypeOf("0") || n != 2 || !r.Router.Ready() {
+						t.Fatal("live session did not resume at 2")
+					}
+					first.Close()
+					// The next normal connection must use the new durable counters.
+					resumed := accept(3, false)
+					reply(resumed, "A", 3, false)
+					waitLogged(t, ctx, r, 1)
+					return
 				case "network":
 					first.Close()
 					accept(43, false).Close()

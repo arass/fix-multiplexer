@@ -11,6 +11,7 @@ import (
 // Engine event formats sometimes interpolate raw frames or credentials. Never
 // format them or emit their arguments; report a generic operational error only.
 type logFactory struct {
+	onSent   func([]byte)
 	recorder *observability.Recorder
 	pool     *transport.Pool
 	pending  *transport.Pending
@@ -22,10 +23,11 @@ func (f logFactory) Create() (quickfix.Log, error) {
 	return &engineLog{recorder: f.recorder, pool: f.pool, pending: f.pending}, nil
 }
 func (f logFactory) CreateSessionLog(id quickfix.SessionID) (quickfix.Log, error) {
-	return &engineLog{recorder: f.recorder, id: id.String(), pool: f.pool, pending: f.pending, upstream: f.upstream, redact: f.redact}, nil
+	return &engineLog{recorder: f.recorder, id: id.String(), pool: f.pool, pending: f.pending, upstream: f.upstream, redact: f.redact, onSent: f.onSent}, nil
 }
 
 type engineLog struct {
+	onSent   func([]byte)
 	recorder *observability.Recorder
 	id       string
 	pool     *transport.Pool
@@ -43,6 +45,9 @@ func (l *engineLog) OnIncoming(b []byte) {
 	}
 }
 func (l *engineLog) OnOutgoing(b []byte) {
+	if l.onSent != nil {
+		l.onSent(b)
+	}
 	if l.pending != nil {
 		l.pending.Sent(b)
 	}

@@ -121,20 +121,7 @@ func (p *upstreamReset) loggedOn() error {
 		// after OnLogon. Commit the sanitized Logon before routing is enabled.
 		s := p.store
 		p.observer.Operational("upstream automatic reset confirmed, previous replay history will be lost")
-		if err := s.write(256, func() error {
-			if s.trial == nil {
-				return retention.ErrStorage
-			}
-			records, err := s.trial.GetMessages(1, 1)
-			if err != nil || len(records) != 1 {
-				return retention.ErrStorage
-			}
-			if err := s.MessageStore.Reset(); err != nil {
-				return err
-			}
-			s.trial = nil
-			return s.MessageStore.SaveMessageAndIncrNextSenderMsgSeqNum(1, records[0])
-		}); err != nil {
+		if err := s.commitUpstreamReset(); err != nil {
 			p.observer.OperationalError("upstream reset confirmed but durable commit failed, check store before restarting")
 			return err
 		}
@@ -142,6 +129,37 @@ func (p *upstreamReset) loggedOn() error {
 	p.retry, p.attempted, p.requested = false, false, false
 	p.previousLow, p.currentLow = nil, nil
 	return nil
+}
+
+// A live acknowledgement reaches the writer after the engine consumes the
+// inbound Logon. On a reconnect the engine consumes it after OnLogon returns.
+func (s *guardedStore) commitUpstreamReset() error {
+	return s.write(256, func() error {
+		if s.trial == nil || s.trial.NextSenderMsgSeqNum() != 2 {
+			return retention.ErrStorage
+		}
+		_, live := s.trial.(*liveTrial)
+		if live && s.trial.NextTargetMsgSeqNum() != 2 {
+			return retention.ErrStorage
+		}
+		records, err := s.trial.GetMessages(1, 1)
+		if err != nil || len(records) != 1 {
+			return retention.ErrStorage
+		}
+		if err := s.MessageStore.Reset(); err != nil {
+			return err
+		}
+		if err := s.MessageStore.SaveMessageAndIncrNextSenderMsgSeqNum(1, records[0]); err != nil {
+			return err
+		}
+		if live {
+			if err := s.MessageStore.IncrNextTargetMsgSeqNum(); err != nil {
+				return err
+			}
+		}
+		s.trial = nil
+		return nil
+	})
 }
 
 func (p *upstreamReset) disconnected() {

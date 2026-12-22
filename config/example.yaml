@@ -36,10 +36,15 @@ upstream:
   #                   against the same expected sequence. Retry after 1s.
   #                   Keep local history until the peer confirms 141=Y, 34=1.
   #                   Disconnects and Logout text alone never trigger resets.
-  #   false           Decline peer reset requests and use normal FIX recovery.
+  #   false           Decline resets at connection setup and use normal recovery.
   #   true            Clear local history BEFORE every Logon attempt, even
   #                   if the connection or authentication subsequently fails.
   #
+  # allow_live_reset: false
+  #   Independent of reconnect policy. Only enable by agreement with the
+  #   counterparty on a protected connection. A fresh upstream Logon with
+  #   141=Y and 34=1 during an active session pauses submissions, ends old
+  #   upstream replay and resumes at 2 on the same socket after acknowledgement.
   # reset_on_logout: false
   #   true resets when processing a FIX Logout. Default false keeps history.
   # reset_on_disconnect: false

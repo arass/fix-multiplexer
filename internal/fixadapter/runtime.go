@@ -195,7 +195,12 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 		n, _ := strconv.Atoi(tag) // validated by Config.Validate
 		redact[quickfix.Tag(n)] = true
 	}
-	r.initiator, err = quickfix.NewInitiator(a, upstreamStores, u, logFactory{recorder: r.Observer, pool: r.UpstreamTransport, pending: r.Pending, upstream: a.upstreamReset, redact: redact})
+	upstreamLog := logFactory{recorder: r.Observer, pool: r.UpstreamTransport, pending: r.Pending, upstream: a.upstreamReset, redact: redact}
+	if c.Upstream.AllowLiveReset {
+		a.live = &liveReset{pool: r.UpstreamTransport}
+		upstreamLog.onSent = a.liveResetSent
+	}
+	r.initiator, err = quickfix.NewInitiator(a, upstreamStores, u, upstreamLog)
 	if err != nil {
 		return nil, errors.New("cannot initialize upstream FIX session")
 	}
