@@ -1,5 +1,5 @@
-// Package observability exposes metadata only. FIX payloads and engine error
-// strings are never passed to the logger, even when malformed or rejected.
+// Package observability defaults to metadata. Only explicitly enabled,
+// already redacted application renderings may enter the structured log.
 package observability
 
 import (
@@ -64,6 +64,27 @@ func Label(id string) string {
 }
 func (r *Recorder) Application(direction, id, typ string, sequence int, outcome string) {
 	r.log.Info("application", "direction", direction, "session", Label(id), "msg_type", typ, "sequence", sequence, "outcome", outcome)
+}
+
+// Frame records an engine or socket observation. The adapter supplies only
+// sanitized application fields. Never pass raw FIX or transport error text.
+func (r *Recorder) Frame(side, id, direction, stage, typ string, sequence, size int, display string) {
+	fields := []any{"side", side, "session", Label(id), "direction", direction, "stage", stage,
+		"msg_type", typ, "sequence", sequence, "bytes", size}
+	if display != "" {
+		r.log.Info("fix_frame", append(fields, "fix", display)...)
+		return
+	}
+	r.log.Debug("fix_frame", fields...)
+}
+
+func (r *Recorder) WriteFailure(side, id, reason string, requested, written int) {
+	r.log.Error("socket_write_failed", "side", side, "session", Label(id), "direction", "outbound",
+		"reason", reason, "requested_bytes", requested, "written_bytes", written)
+}
+
+func (r *Recorder) TraceLost(id, reason string) {
+	r.log.Warn("socket_trace_incomplete", "side", "upstream", "session", Label(id), "reason", reason)
 }
 func (r *Recorder) Session(id string, upstream, loggedOn bool) {
 	side := "downstream"

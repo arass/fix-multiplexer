@@ -11,7 +11,7 @@ import (
 // Observe the engine's complete frames, including final outbound sequence numbers.
 // Only inbound processing shares the serialized session callback state. Outbound
 // logging can run concurrently and must never inspect the handshake state.
-func (l *engineLog) adminFrame(b []byte, inbound bool) {
+func (l *engineLog) adminFrame(m *quickfix.Message, inbound bool) {
 	p := l.upstream
 	phase := "session"
 	direction := "outbound"
@@ -24,7 +24,6 @@ func (l *engineLog) adminFrame(b []byte, inbound bool) {
 			}
 		}
 	}
-	m := diagnosticMessage(b)
 	if m == nil {
 		if phase == "reset" {
 			p.unconfirmed = "unparseable_frame"

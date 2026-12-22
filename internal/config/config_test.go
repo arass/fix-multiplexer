@@ -53,6 +53,17 @@ func TestLoggingLevel(t *testing.T) {
 	}
 }
 
+func TestMessageLoggingOptIn(t *testing.T) {
+	c := sample(t)
+	if c.Logging.Mode != "metadata" || Defaults().Logging.Mode != "metadata" {
+		t.Fatal("message capture must default off")
+	}
+	c.Logging.Mode = "messages"
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOrderPolicyDefaultsAndOverrides(t *testing.T) {
 	data, err := os.ReadFile("../../config/example.yaml")
 	if err != nil {

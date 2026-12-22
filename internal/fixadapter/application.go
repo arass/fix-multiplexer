@@ -41,6 +41,7 @@ type Application struct {
 	created                                  []quickfix.SessionID
 	Stores                                   *retention.Manager
 	Observer                                 *observability.Recorder
+	redact                                   map[quickfix.Tag]bool
 	Pending                                  *transport.Pending
 	FileOutputs                              interface{ Publish(fileoutput.Message) }
 }
@@ -340,6 +341,12 @@ func (a *Application) record(m *quickfix.Message, id quickfix.SessionID, directi
 	}
 	typ, _ := m.MsgType()
 	seq, _ := m.Header.GetInt(34)
+	if a.redact[35] {
+		typ = "redacted"
+	}
+	if a.redact[34] {
+		seq = 0
+	}
 	a.Observer.Application(direction, id.String(), typ, seq, outcome)
 }
 func reject(m *quickfix.Message, text string, reason int) quickfix.MessageRejectError {

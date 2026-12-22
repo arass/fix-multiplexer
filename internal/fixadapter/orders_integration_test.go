@@ -3,12 +3,16 @@
 package fixadapter
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
+	"fix-multiplexer/internal/observability"
 	"fix-multiplexer/internal/testfix"
 	"github.com/quickfixgo/quickfix"
 )
@@ -52,7 +56,14 @@ func runOrderSessions(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	defer acceptor.Stop()
-	r, err := New(c)
+	var logs bytes.Buffer
+	if mode == "proxy" {
+		c.Logging.Level, c.Logging.Mode = "debug", "messages"
+		c.Logging.RedactTags = []string{"65"}
+		// Read after the runtime and both peers have stopped.
+		defer func() { checkDeliveryTrace(t, logs.String()) }()
+	}
+	r, err := New(c, observability.New(&logs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +103,10 @@ func runOrderSessions(t *testing.T, mode string) {
 	}
 	stock.Body.SetString(336, "3")
 	stock.Body.SetString(65, "Z")
+	if mode == "proxy" {
+		// Larger than one private TLS record.
+		stock.Body.SetString(58, strings.Repeat("private-text", 3200))
+	}
 	replace := testfix.Order("replace")
 	replace.Header.SetString(35, "G")
 	replace.Body.SetString(41, "stock")
@@ -152,6 +167,52 @@ func runOrderSessions(t *testing.T, mode string) {
 				t.Fatal("expected multileg replay")
 			}
 			checkOrderBody(t, typ, m, replayed)
+		}
+	}
+}
+
+func checkDeliveryTrace(t *testing.T, logs string) {
+	t.Helper()
+	for _, bad := range []string{"private-text", "65=Z|", "socket_trace_incomplete", "socket_write_failed", "|35=A|"} {
+		if strings.Contains(logs, bad) {
+			t.Errorf("unexpected trace content %q", bad)
+		}
+	}
+	seen := map[string]int{}
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		var e struct {
+			Msg, Side, Stage, Fix, Direction string
+			Type                             string `json:"msg_type"`
+			Sequence                         int
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Msg != "fix_frame" {
+			continue
+		}
+		if e.Stage != "socket_written" {
+			if !strings.Contains(e.Fix, "|35="+e.Type+"|") || e.Type == "D" && !strings.Contains(e.Fix, "|11=") {
+				t.Error("missing application message or order identifier")
+			}
+		} else if e.Fix != "" || e.Direction != "outbound" {
+			t.Error("unexpected socket event")
+		}
+		key := e.Side + " " + e.Stage + " " + e.Type
+		seen[key]++
+		if e.Stage == "writer_handoff" || e.Stage == "socket_written" {
+			if e.Sequence < 1 {
+				t.Error("missing outbound sequence")
+			}
+		}
+	}
+	for k, n := range map[string]int{
+		"downstream engine_received D": 2, "upstream writer_handoff D": 2, "upstream socket_written D": 2,
+		"upstream engine_received 8": 1, "downstream writer_handoff 8": 1, "downstream socket_written 8": 1,
+		"upstream writer_handoff AB": 2, "upstream socket_written AB": 2,
+	} {
+		if seen[k] != n {
+			t.Errorf("%s: got %d events, want %d", k, seen[k], n)
 		}
 	}
 }

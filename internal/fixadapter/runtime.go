@@ -178,7 +178,26 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 		base: file.NewStoreFactory(d), stores: &r.stores, manager: r.Stores, window: c.Retention.DownstreamWindow,
 		clientStores: a.clientStores, observer: r.Observer,
 	}
-	r.acceptor, err = quickfix.NewAcceptor(a, downstreamStores, d, logFactory{recorder: r.Observer, pool: r.Transport, pending: r.Pending})
+	redact := make(map[quickfix.Tag]bool)
+	for _, tag := range c.Logging.RedactTags {
+		n, _ := strconv.Atoi(tag) // validated by Config.Validate
+		redact[quickfix.Tag(n)] = true
+	}
+	a.redact = redact
+	trace := func(side string, pool *transport.Pool) *frameTrace {
+		t := &frameTrace{side: side, rec: r.Observer, registry: r.Registry, dict: ud, redact: redact,
+			messages: c.Logging.Mode == "messages" && (c.Logging.Level == "info" || c.Logging.Level == "debug")}
+		pool.OnWrite = t.write
+		if !t.messages && !r.Observer.DebugEnabled() {
+			return nil
+		}
+		if side == "upstream" && r.Observer.DebugEnabled() {
+			t.stream = &writeStream{trace: t}
+			r.bridge.BeginWriteTrace = t.stream.begin
+		}
+		return t
+	}
+	r.acceptor, err = quickfix.NewAcceptor(a, downstreamStores, d, logFactory{recorder: r.Observer, pool: r.Transport, pending: r.Pending, trace: trace("downstream", r.Transport)})
 	if err != nil {
 		return nil, errors.New("cannot initialize downstream FIX sessions")
 	}
@@ -190,12 +209,7 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 		base: file.NewStoreFactory(u), stores: &r.stores, manager: r.Stores, window: c.Retention.UpstreamWindow,
 		reset: a.upstreamReset, lifecycleReset: c.Upstream.ResetOnLogon == "true" || c.Upstream.ResetOnLogout || c.Upstream.ResetOnDisconnect,
 	}
-	redact := make(map[quickfix.Tag]bool)
-	for _, tag := range c.Logging.RedactTags {
-		n, _ := strconv.Atoi(tag) // validated by Config.Validate
-		redact[quickfix.Tag(n)] = true
-	}
-	upstreamLog := logFactory{recorder: r.Observer, pool: r.UpstreamTransport, pending: r.Pending, upstream: a.upstreamReset, redact: redact}
+	upstreamLog := logFactory{recorder: r.Observer, pool: r.UpstreamTransport, pending: r.Pending, upstream: a.upstreamReset, redact: redact, trace: trace("upstream", r.UpstreamTransport)}
 	if c.Upstream.AllowLiveReset {
 		a.live = &liveReset{pool: r.UpstreamTransport}
 		upstreamLog.onSent = a.liveResetSent

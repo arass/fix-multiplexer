@@ -13,6 +13,9 @@ import (
 var ErrLimit = errors.New("gateway: transport resource limit")
 
 type Pool struct {
+	// OnWrite observes the external TCP/TLS connection after Write returns.
+	// Install before use. The slice belongs to the writer until return.
+	OnWrite        func(id string, b []byte, written int, err error)
 	mu             sync.Mutex
 	connections    map[*Conn]bool
 	bindings       map[string]*Conn
@@ -131,7 +134,10 @@ func (c *Conn) Read(b []byte) (int, error) {
 	c.pending.Add(int64(n))
 	return n, err
 }
-func (c *Conn) Write(b []byte) (int, error) {
+func (c *Conn) Write(b []byte) (n int, err error) {
+	if observe := c.pool.OnWrite; observe != nil && c.bound.Load() {
+		defer func() { observe(c.id, b, n, err) }()
+	}
 	if err := c.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		return 0, err
 	}

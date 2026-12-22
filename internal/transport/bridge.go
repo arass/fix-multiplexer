@@ -13,16 +13,19 @@ import (
 // It copies opaque bytes for the SAME upstream FIX session; it never interprets
 // or forwards messages between independent FIX sessions.
 type Bridge struct {
-	listener net.Listener
-	pool     *Pool
-	id       string
-	dial     func(context.Context) (net.Conn, error)
-	ctx      context.Context
-	cancel   context.CancelFunc
-	mu       sync.Mutex
-	active   net.Conn
-	wg       sync.WaitGroup
-	once     sync.Once
+	// BeginWriteTrace starts a new observer generation before the engine
+	// can finish its private handshake and send the first frame.
+	BeginWriteTrace func()
+	listener        net.Listener
+	pool            *Pool
+	id              string
+	dial            func(context.Context) (net.Conn, error)
+	ctx             context.Context
+	cancel          context.CancelFunc
+	mu              sync.Mutex
+	active          net.Conn
+	wg              sync.WaitGroup
+	once            sync.Once
 }
 
 func NewBridge(l net.Listener, p *Pool, id string, dial func(context.Context) (net.Conn, error)) *Bridge {
@@ -42,6 +45,9 @@ func (b *Bridge) Start() {
 			b.mu.Lock()
 			b.active = local
 			b.mu.Unlock()
+			if b.BeginWriteTrace != nil {
+				b.BeginWriteTrace()
+			}
 			// A TLS listener performs its handshake lazily. Authenticate before
 			// dialing the real upstream, with a bounded unauthenticated wait.
 			if secure, ok := local.(*tls.Conn); ok {

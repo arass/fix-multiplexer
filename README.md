@@ -73,6 +73,8 @@ Each side keeps its own FIX session administration and sequence stream; the gate
 
 ## Limitations and security
 
+To investigate a missing order, [trace its path through the gateway](docs/OPERATIONS.md#tracing-an-order). Debug logs distinguish handoff to QuickFIX's writer from a completed external socket write. Message contents stay off by default. Use `logging.mode: messages` only for controlled diagnostics with protected logs.
+
 The default [proxy validation mode](docs/CONFIGURATION.md#application-validation) leaves scalar business-field checks to peers. Use `service.application_validation: strict` for the previous dictionary checks. Writable clients can submit multileg orders (`AB`) and replacements (`AC`) by default. Existing explicit allowlists remain in effect. See [order configuration](docs/CONFIGURATION.md#orders-and-multileg-options) for leg field order and the optional extended dictionary.
 
 Deployment is an operator decision: assess the delivery, recovery and security limits against your requirements. The project makes no production-readiness or venue-certification claim.

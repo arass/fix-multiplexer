@@ -11,6 +11,7 @@ import (
 // Engine event formats sometimes interpolate raw frames or credentials. Never
 // format them or emit their arguments; report a generic operational error only.
 type logFactory struct {
+	trace    *frameTrace
 	onSent   func([]byte)
 	recorder *observability.Recorder
 	pool     *transport.Pool
@@ -23,10 +24,11 @@ func (f logFactory) Create() (quickfix.Log, error) {
 	return &engineLog{recorder: f.recorder, pool: f.pool, pending: f.pending}, nil
 }
 func (f logFactory) CreateSessionLog(id quickfix.SessionID) (quickfix.Log, error) {
-	return &engineLog{recorder: f.recorder, id: id.String(), pool: f.pool, pending: f.pending, upstream: f.upstream, redact: f.redact, onSent: f.onSent}, nil
+	return &engineLog{recorder: f.recorder, id: id.String(), pool: f.pool, pending: f.pending, upstream: f.upstream, redact: f.redact, onSent: f.onSent, trace: f.trace}, nil
 }
 
 type engineLog struct {
+	trace    *frameTrace
 	onSent   func([]byte)
 	recorder *observability.Recorder
 	id       string
@@ -40,9 +42,7 @@ func (l *engineLog) OnIncoming(b []byte) {
 	if l.pool != nil {
 		l.pool.Consume(l.id, len(b))
 	}
-	if l.upstream != nil && (l.recorder.DebugEnabled() || l.upstream.requested) {
-		l.adminFrame(b, true)
-	}
+	l.frame(b, true)
 }
 func (l *engineLog) OnOutgoing(b []byte) {
 	if l.onSent != nil {
@@ -51,8 +51,20 @@ func (l *engineLog) OnOutgoing(b []byte) {
 	if l.pending != nil {
 		l.pending.Sent(b)
 	}
-	if l.upstream != nil && l.recorder.DebugEnabled() {
-		l.adminFrame(b, false)
+	l.frame(b, false)
+}
+
+func (l *engineLog) frame(b []byte, inbound bool) {
+	admin := l.upstream != nil && (l.recorder.DebugEnabled() || inbound && l.upstream.requested)
+	if !admin && l.trace == nil {
+		return
+	}
+	m := diagnosticMessage(b)
+	if admin {
+		l.adminFrame(m, inbound)
+	}
+	if l.trace != nil {
+		l.trace.engine(l.id, b, m, inbound)
 	}
 }
 func (l *engineLog) OnEvent(format string)                    { l.event(format) }

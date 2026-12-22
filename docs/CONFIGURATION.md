@@ -55,9 +55,9 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `retention.prune_active_sessions` | `false`; must remain false. |
 | `retention.disk_warn_bytes`, `disk_limit_bytes` | `1073741824`, `2147483648`; storage warning and combined limit. |
 | `retention.session_limit_bytes` | `67108864`; per-session limit. |
-| `logging.mode` | `metadata`; only supported mode. |
-| `logging.level` | `info` by default. `debug` adds [upstream administrative diagnostics](OPERATIONS.md#diagnosing-a-failed-logon). `warn` and `error` raise the minimum severity. Restart to apply changes. |
-| `logging.redact_tags` | Empty by default. Listed FIX tags are also omitted from upstream debug fields. All levels exclude raw frames, credentials and free-form FIX text. |
+| `logging.mode` | Defaults to `metadata`. Use `messages` to include [masked application messages](OPERATIONS.md#tracing-an-order) in the gateway log at info or debug. Administrative messages remain metadata-only. |
+| `logging.level` | Defaults to `info`. Use `debug` for [upstream administrative diagnostics](OPERATIONS.md#diagnosing-a-failed-logon) and application delivery stages including external socket writes on both sides. `warn` and `error` suppress frame events. Restart to apply changes. |
+| `logging.redact_tags` | Empty by default. Additional tag numbers to mask in application messages and omit from upstream admin fields. Fixed credential masks always apply. Review sensitive extensions before enabling message capture. |
 | `outputs` | Omitted: no file capture. Optional file subscribers with their own receive filters, bounded queues, size/day rotation and file-count retention. See [file output configuration](FILE_OUTPUTS.md). |
 
 ## Application validation
@@ -224,7 +224,7 @@ The gateway initiates **one** FIX 4.4 session to your counterparty and accepts s
    go run ./cmd/fix-multiplexer -config config/local.yaml -probe metrics
    ```
 
-   `/live` indicates that management is serving. `/ready` succeeds when the upstream FIX session is logged on and required routing, storage and configured file outputs are healthy; it does not require every downstream client to be connected. If readiness fails, check the endpoint, CompIDs, credentials, TLS trust, counterparty session status and any `file_output_failed` event. If a client cannot log on, also check its allowlisted SenderCompID, TargetCompID, password and sequence numbers. Logs contain metadata rather than FIX payloads.
+   `/live` indicates that management is serving. `/ready` succeeds when the upstream FIX session is logged on and required routing, storage and configured file outputs are healthy; it does not require every downstream client to be connected. If readiness fails, check the endpoint, CompIDs, credentials, TLS trust, counterparty session status and any `file_output_failed` event. If a client cannot log on, also check its allowlisted SenderCompID, TargetCompID, password and sequence numbers. Logs default to metadata.
 
 ### FIX credentials and TLS configuration
 

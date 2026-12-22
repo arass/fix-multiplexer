@@ -42,6 +42,28 @@ func TestHandshakeTimeoutIsPerConnection(t *testing.T) {
 	}
 }
 
+func TestWriteObservationReportsActualSocketFailure(t *testing.T) {
+	p := New(1, 4096, nil)
+	defer p.CloseAll()
+	local, peer := net.Pipe()
+	defer peer.Close()
+	c, err := p.Add(local)
+	if err != nil || p.Bind("client", c) != nil {
+		t.Fatal("binding failed")
+	}
+	var called bool
+	p.OnWrite = func(id string, b []byte, n int, err error) {
+		called = true
+		if id != "client" || len(b) != 8 || n != 0 || err == nil {
+			t.Fatal("incorrect failure observation")
+		}
+	}
+	peer.Close()
+	if _, err := c.Write([]byte("outbound")); err == nil || !called {
+		t.Fatal("lost socket error")
+	}
+}
+
 func TestBoundsAndDuplicateConnections(t *testing.T) {
 	var failed atomic.Int64
 	p := New(2, 4, func() { failed.Add(1) })

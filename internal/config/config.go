@@ -343,8 +343,8 @@ func (c Config) Validate() error {
 	default:
 		return invalid("logging.level must be debug, info, warn or error")
 	}
-	if c.Logging.Mode != "metadata" {
-		return invalid("logging.mode must be metadata")
+	if c.Logging.Mode != "metadata" && c.Logging.Mode != "messages" {
+		return invalid("logging.mode must be metadata or messages")
 	}
 	for _, tag := range c.Logging.RedactTags {
 		n, err := strconv.Atoi(tag)

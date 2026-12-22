@@ -14,6 +14,35 @@ go run ./cmd/fix-multiplexer -config config/example.yaml
 
 The demo uses synthetic data and temporary stores. The daemon uses configured durable stores. Default MsgTypes toward upstream: D, F, G, H, V, x; downstream defaults are 8, 9, j, W, X, Y, y, as listed in the example. `fanout.deny_message_types` overrides both the downstream-to-upstream and upstream-to-downstream allowlists; administrative types cannot enter either application path. Unsupported or read-only downstream submissions receive a gateway BusinessMessageReject. Upstream types outside fanout policy are counted as drops. See the [example configuration](../config/example.yaml) for client-specific settings.
 
+## Tracing an order
+
+For one controlled test, edit the existing `logging` section, preserve any existing `redact_tags`, and restart with the same session stores. Use `metadata` instead of `messages` if you only need transmission stages.
+
+```yaml
+logging:
+  level: debug
+  mode: messages
+```
+
+Look for `msg=fix_frame` in the gateway log. For a client order and a returning execution report, expect these observations.
+
+| Side | Direction | Stage | What happened |
+|---|---|---|---|
+| downstream | inbound | `engine_received` | The client order reached the engine before validation. |
+| upstream | outbound | `writer_handoff` | QuickFIX handed the reconstructed order to its writer. |
+| upstream | outbound | `socket_written` | The gateway wrote the full order to the external counterparty TCP or TLS connection. |
+| upstream | inbound | `engine_received` | A report reached the engine before validation. |
+| downstream | outbound | `writer_handoff` | QuickFIX handed the report to an individual client's writer. |
+| downstream | outbound | `socket_written` | The full report was written to that client's connection. |
+
+Match a handoff and write by hashed `session`, `sequence` and `msg_type` within the same connection. Callbacks run concurrently, so log lines can arrive out of order. Each FIX session has its own sequence numbers. Compare business identifiers such as tag 11 across sessions where available. Replays can repeat an identifier or sequence. Inspect `application` events for local routing outcomes such as `forward_failed`, `policy_drop`, `queued_upstream` or `prepared`. **Only a peer response or peer-side evidence establishes remote receipt or processing.** A local write can succeed even if the connection subsequently fails. Reconcile uncertain orders before retrying.
+
+Socket writes are traced at debug level. At every log level, `socket_write_failed` reports the affected side, session, safe error category and attempted and written byte counts for the write call. A single upstream write may cover part of a message or several messages. `socket_trace_incomplete` means upstream byte matching stopped until reconnect after a mismatch or diagnostic limit. Missing evidence alone does not establish a failed send.
+
+At info or debug, `mode: messages` adds the `fix` field to the two engine stages. The display uses `|` between fields and escapes literal pipes, backslashes and non-printable bytes. It preserves field order and repeated tags. Length and checksum describe the original frame. The display cannot be replayed. Only recognized application types qualify. Inbound payloads require a logged-on session. Unparseable messages and administrative payloads are excluded. Binary or ambiguous displays are replaced by `[omitted]`.
+
+The display masks standard credentials, account fields, sender and target CompIDs, selected text fields including tag 58, and every occurrence of configured `redact_tags`. Masking 34 or 35 also replaces the application sequence with 0 or type with `redacted` in metadata. **Order identifiers, instruments, prices, quantities and custom fields can remain visible for every client.** Add masks for your dialect before enabling capture. Protect the logs, bound collector retention and check line-size limits. Restore `mode: metadata` and `level: info` after testing. Logging does not change routing, file outputs or the session stores.
+
 ## Diagnosing a failed Logon
 
 Check `docker logs --since 15m fix-multiplexer` on the gateway. Use `side` and the hashed `session` to separate the upstream and downstream connections. For a downstream failure, `client_number` is the one-based position in `downstream.clients`, counting disabled entries. Compare against the configuration loaded at startup.
@@ -119,6 +148,6 @@ Downstream mTLS checks that the client certificate chains to the configured CA; 
 
 Application sends admitted to the engine's internal queues are capped at 2MiB per session and 64MiB globally, in addition to routing queues and the routing 64MiB budget. Queue credit releases when the engine hands bytes to its writer, not when a peer accepts an order. Resends use the engine's synchronous writer path and are not refused for queue credit (that would risk gap-filling away business history). After a failed/disconnected send, conservative outstanding credit can remain until emission or daemon restart. Treat a full queue as a visible forwarding error, never as acceptance.
 
-Default logs emit JSON timestamps, hashed session identity, direction, MsgType, sequence and outcome. They omit all body values, credential/custom sensitive tags, raw frames and untrusted engine error interpolation. Store payloads remain sensitive even though logs are metadata only. The built-in lint gate is go vet with the pinned CI Go version, plus gofmt; no external linter is claimed.
+Default logs emit JSON timestamps, hashed session identity, direction, MsgType, sequence and outcome. They omit body values and untrusted engine error interpolation. Store payloads and [optional message logs](#tracing-an-order) are sensitive. The built-in lint gate uses go vet with the pinned CI Go version and gofmt.
 
 See [test status](TEST_STATUS.md) and [implementation status](IMPLEMENTATION_STATUS.md) for verified scenarios and remaining acceptance gaps.

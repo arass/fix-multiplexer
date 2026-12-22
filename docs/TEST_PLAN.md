@@ -28,6 +28,7 @@ File output coverage must include omitted/empty receive lists, global deny prece
 | U15 | Races | Parallel connect/disconnect, message dispatch, shutdown, pruning and health reads do not race; run with Go race detector. |
 | U16 | Metrics | Counters, queue depth, readiness and session gauges reflect events without leaking IDs or sensitive content as labels. |
 | U17 | Logging | Credential fields (`554`, `553`, `96`, etc.) and configured sensitive tags redacted; structured errors contain no raw payload or secrets. |
+| U17b | Delivery diagnostics | Check metadata defaults, application-only capture, repeated tag masking, delimiter escaping, ambiguous data suppression, callback ordering, bounded correlation, partial and failed writes, and reconnect isolation. Exercise all four engine observations and both external writes with local FIX peers, including a split order and replay. |
 | U17a | IP diagnostics | IP-denial logs contain only the observed source IP, hashed claimed-session label and fixed diagnostic fields. Independent rate limit bounds floods and summarizes suppressed denials; metric counts every denial without IP labels. |
 | U18 | Cleanup | Fake clock: idle >= TTL and disconnected cleaned, active or younger untouched; dry-run no deletes; disable and delete idempotent; cleanup audit events emitted. |
 | U19 | Storage failure | Corrupt/unwritable/full store produces safe error/not-ready or session disablement; never silently discards replay data; restart/error path explicit. |
