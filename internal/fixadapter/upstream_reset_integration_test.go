@@ -24,6 +24,9 @@ func TestUpstreamResetOnWire(t *testing.T) {
 		logout, disconnect bool
 	}{
 		{"confirmed", "", false, false},
+		{"low replies", "", false, false},
+		{"low then declined", "auto", false, false},
+		{"low then disconnected", "auto", false, false},
 		{"declined", "auto", false, false},
 		{"network", "", false, false},
 		{"forced", "true", false, false},
@@ -59,7 +62,8 @@ func TestUpstreamResetOnWire(t *testing.T) {
 			if err := store.SetNextSenderMsgSeqNum(42); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.SetNextTargetMsgSeqNum(37); err != nil {
+			const expected = 4176
+			if err := store.SetNextTargetMsgSeqNum(expected); err != nil {
 				t.Fatal(err)
 			}
 			r.SetListenerFactory(func(string, *tls.Config) (net.Listener, error) { return listener, nil })
@@ -121,22 +125,44 @@ func TestUpstreamResetOnWire(t *testing.T) {
 					accept(43, false).Close()
 					return
 				case "logout", "disconnect":
-					reply(first, "A", 37, false)
+					reply(first, "A", expected, false)
 					waitLogged(t, ctx, r, 1)
 					if tc.logout {
-						reply(first, "5", 38, false)
+						reply(first, "5", expected+1, false)
 					} else {
 						first.Close()
 					}
+				case "low replies", "low then declined", "low then disconnected":
+					// Each failed ordinary Logon consumes a sender number for
+					// the Logon and one for the engine's low-sequence Logout.
+					reply(first, "A", 1, false)
+					reply(accept(44, false), "A", 4, false)
 				default:
 					reply(first, "A", 1, true)
 				}
 			}
 			second := accept(1, true)
+			if tc.name == "low then declined" || tc.name == "low then disconnected" {
+				if tc.name == "low then declined" {
+					reply(second, "A", 1, false)
+				} else {
+					second.Close()
+				}
+				// A further pair of low replies cannot trigger another reset.
+				reply(accept(46, false), "A", 7, false)
+				reply(accept(48, false), "A", 10, false)
+				resume := accept(50, false)
+				if store.NextTargetMsgSeqNum() != expected {
+					t.Fatal("unconfirmed reset changed the durable target")
+				}
+				reply(resume, "A", expected, false)
+				waitLogged(t, ctx, r, 1)
+				return
+			}
 			if tc.name == "declined" {
 				reply(second, "5", 1, false)
 				accept(43, false).Close()
-				if store.NextTargetMsgSeqNum() != 37 {
+				if store.NextTargetMsgSeqNum() != expected {
 					t.Fatal("declined reset changed target")
 				}
 				return

@@ -55,6 +55,7 @@ A single upstream worker serializes application submissions; each downstream ses
 | Client repeatedly logs on with low sequence numbers | By default the gateway can offer a reset once. Keep the registry offline and stage the reply and TestRequest in memory until the matching Heartbeat confirms synchronization. See [reset options](CONFIGURATION.md#downstream-sequence-resets). |
 | Client reconnects after offline period | It does not receive messages never assigned to its session while it was offline. |
 | Upstream disconnected | Gateway becomes not-ready and visibly fails new downstream submissions. It cannot recover application messages the counterparty never makes available. |
+| Upstream repeatedly replies with low sequence numbers | In auto mode two consecutive fresh low Logon replies against one expected number trigger a single provisional reset request. Only a confirmed handshake replaces durable history. See [upstream reset options](CONFIGURATION.md#upstream-sequence-resets). |
 | Upstream reconnects with gap | Rely on upstream engine's FIX resend protocol; forward valid inbound PossDup messages; outbound replay callbacks do not initiate business dispatch. |
 | Gateway crashes | Durable stores recover assigned sequences and replay-eligible traffic, but there may be an ambiguous in-flight send window. No exactly-once guarantee. |
 | One fanout target fails | Other targets still receive reports; failure is logged/metricized. No atomicity guarantee. |

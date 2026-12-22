@@ -1,5 +1,7 @@
 # Acceptance evidence and remaining work
 
+Upstream recovery tests exercise two successive low replies (1 and 4, expected 4176) on separate loopback connections. `TestUpstreamResetOnWire` checks confirmation, refusal, disconnection and subsequent ordinary recovery. `TestUpstreamLowLogonPair` and `TestLowLogonRetryRearmsOnlyAfterSuccess` cover eligibility, preserved replay records and clearing retry state. Live counterparty behavior remains unverified.
+
 `TestApplicationValidation` checks mode selection. The `TestProxy` cases cover scalar extensions, missing business fields, duplicate fields, malformed groups, header values and Logon requirements. `TestExtendedOrderSessions` compares default proxy and strict modes, including a genuine upstream ResendRequest for a two-leg order in proxy mode.
 
 `TestOrderPolicyDefaultsAndOverrides` checks omitted, explicit and empty submission lists. `TestOrderDictionaryValidation` checks standard and extended validation, including missing and misordered legs. `TestExtendedOrderSessions` (integration) sends synthetic D, G, F, AB and AC messages through loopback FIX sessions and checks a returning execution report. These tests use QuickFIX/Go peers and do not establish live counterparty compatibility.

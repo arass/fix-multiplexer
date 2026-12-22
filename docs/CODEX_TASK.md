@@ -2,7 +2,7 @@
 
 ## Mission
 
-Upstream Logon defaults to `auto`. Try normal recovery first and require an explicit peer reset signal and confirmation before replacing history. Unconditional lifecycle resets remain opt-in. See [upstream sequence resets](CONFIGURATION.md#upstream-sequence-resets) for trigger limits and configuration compatibility.
+Upstream Logon defaults to `auto`. Try normal recovery first. An explicit peer reset signal or two consecutive valid low Logon replies can trigger one request. Require explicit peer confirmation before replacing history. Unconditional lifecycle resets remain opt-in. See [upstream sequence resets](CONFIGURATION.md#upstream-sequence-resets) for trigger limits and configuration compatibility.
 
 Downstream Logon also defaults to `auto`. Accept a fresh, explicit reset request only for the connecting client's own usable session after the configured access checks. Preserve ordinary recovery on the first low Logon. On a second consecutive eligible mismatch, offer one reset and verify the new sequence before enabling routing. Clear retry state on success. See [gateway diagnostics](OPERATIONS.md#diagnosing-a-failed-logon).
 

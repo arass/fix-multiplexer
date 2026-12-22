@@ -30,10 +30,12 @@ upstream:
   # the previous session. Check your counterparty's policy before changing these.
   #
   # reset_on_logon: auto
-  #   auto (default)  Try normal recovery first. Only a Logon reply with
-  #                   141=Y and 34=1 triggers one reset retry. Keep local
-  #                   history until the peer confirms with 141=Y and 34=1.
-  #                   An outage or "sequence too low" alone won't trigger it.
+  #   auto (default)  Try normal recovery first. Request one reset on the
+  #                   next connection after a peer reset signal (141=Y, 34=1)
+  #                   or two consecutive fresh Logon replies below the same
+  #                   expected sequence. Keep local history until the peer
+  #                   confirms with 141=Y and 34=1. A disconnect, a single low
+  #                   reply or a Logout saying "sequence too low" is insufficient.
   #   false           Decline peer reset requests and use normal FIX recovery.
   #   true            Clear local history BEFORE every Logon attempt, even
   #                   if the connection or authentication subsequently fails.

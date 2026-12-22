@@ -111,9 +111,9 @@ Validate the YAML with `-check-config`, then restart with the same session stora
 
 ## Upstream sequence resets
 
-The upstream initiator tries normal recovery first by default. It will negotiate a reset only if the counterparty explicitly signals one during Logon. A completed reset starts both directions at 1 and ends FIX replay for the previous session. Reconcile outstanding orders and missing execution reports separately. Downstream sessions retain their independent sequence numbers.
+The upstream initiator tries normal recovery first by default. A confirmed reset starts both directions at 1 and ends FIX replay for the previous session. Reconcile outstanding orders and missing execution reports separately. Downstream sessions retain their independent sequence numbers.
 
-**Upgrading an existing deployment?** The previous default was `false`. To keep declining peer resets, explicitly set `reset_on_logon: false` under `upstream`. Older binaries without reset support reject these keys. Omitting all three settings now gives these defaults.
+**Upgrade impact.** Existing deployments using `auto` now also request a reset after two qualifying low Logon replies. Set `upstream.reset_on_logon: false` if you must retain replay or the counterparty does not support the handshake. Omitting all three settings gives these defaults.
 
 ```yaml
   reset_on_logon: auto
@@ -123,7 +123,11 @@ The upstream initiator tries normal recovery first by default. It will negotiate
 
 - `false` keeps normal recovery. The gateway declines unsolicited resets.
 - `true` tells QuickFIX/Go to reset before **every** upstream Logon attempt, including failed attempts. The old local history is lost before the peer can confirm. Use only by prior agreement.
-- `auto` starts with normal sequence recovery. Only an explicit, fresh Logon reply for this session with `141=Y` and `34=1` triggers one reset attempt on the next connection. The gateway sends a reset Logon and requires the same flags in the reply. It stages that Logon in memory and replaces durable history only after the engine accepts the confirmation. A refused or interrupted attempt discards the staged Logon and resumes ordinary retries. Another automatic attempt requires an intervening successful Logon or process restart.
+- `auto` starts with normal sequence recovery. A fresh peer reset signal (`141=Y`, `34=1`) or two consecutive qualifying low Logon replies trigger one reset request on the next connection.
+
+For the two-reply trigger, the gateway must receive a valid ordinary Logon on each of two successive attempts. Both must come from the configured peer, have fresh and increasing sending times, carry no replay indicators and have positive sequence numbers below the same expected number. Absent tag 141 and `141=N` both count as ordinary replies. For example, if the gateway expects 4176 and receives 1 then 4, it requests a reset on attempt three. A missing or invalid reply breaks the pair. The normal reconnect interval still applies.
+
+The gateway stages its reset Logon (`141=Y`, `34=1`) in memory. It replaces durable history only after the engine accepts a fresh reply with the same flags. A refusal (including `141=N`), missing confirmation or interrupted connection preserves the old local history and resumes ordinary retries. Another automatic request requires an intervening successful Logon or process restart. A successful Logon clears pending and spent retries. Restart also clears the low-reply count.
 
 An outage, retry count, gap size, missing replay, authentication error, Reject, or Logout text cannot trigger `auto`. A peer that only sends “sequence too low” or closes the connection requires operator coordination. Confirm that the peer supports this exchange and protect the connection against impersonation. Loss of confirmation can leave the two sides with different histories. A crash during the confirmed file-store reset can also require manual recovery.
 

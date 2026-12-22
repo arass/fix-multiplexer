@@ -8,17 +8,26 @@ import (
 	"github.com/quickfixgo/quickfix"
 )
 
-// The upstream engine serializes Logon and disconnect callbacks. Only a
-// validated reset response to a normal Logon can arm a single retry.
+type upstreamLowLogon struct {
+	expected int
+	stamp    time.Time
+}
+
+// The upstream engine serializes Logon and disconnect callbacks. An explicit
+// reset signal or two consecutive low replies can arm one provisional retry.
 type upstreamReset struct {
-	auto, retry, attempted bool
-	awaiting, requested    bool
-	store                  *guardedStore
-	observer               *observability.Recorder
-	now                    func() time.Time
+	auto, retry, attempted  bool
+	awaiting, requested     bool
+	previousLow, currentLow *upstreamLowLogon
+	store                   *guardedStore
+	observer                *observability.Recorder
+	now                     func() time.Time
 }
 
 func (p *upstreamReset) outgoing(m *quickfix.Message) {
+	// Count outgoing Logons, not disconnect notifications (there can be
+	// more than one per attempt). A missing or rejected reply breaks the pair.
+	p.previousLow, p.currentLow = p.currentLow, nil
 	p.awaiting = true
 	if p.retry {
 		p.retry, p.attempted = false, true
@@ -34,12 +43,16 @@ func (p *upstreamReset) outgoing(m *quickfix.Message) {
 }
 
 func (p *upstreamReset) incoming(m *quickfix.Message, id quickfix.SessionID) quickfix.MessageRejectError {
-	reset, _ := m.Body.GetBool(141)
+	reset, flagErr := m.Body.GetBool(141)
+	if m.Body.Has(141) && flagErr != nil {
+		return flagErr
+	}
 	if !reset && !p.requested {
 		if p.awaiting {
 			seq, err := m.Header.GetInt(34)
 			if expected := p.store.NextTargetMsgSeqNum(); err == nil && seq < expected {
-				p.observer.SequenceMismatch(id.String(), 0, expected, seq, "Check sequence state with the counterparty before resetting")
+				action := p.lowReply(m, id, expected, seq)
+				p.observer.SequenceMismatch(id.String(), 0, expected, seq, action)
 			}
 		}
 		return nil
@@ -56,6 +69,27 @@ func (p *upstreamReset) incoming(m *quickfix.Message, id quickfix.SessionID) qui
 	// RejectLogon consumes an inbound sequence number in this engine. A
 	// rejected handshake must instead disconnect without advancing it.
 	return quickfix.NewMessageRejectError("gateway: unagreed upstream reset", 5, nil)
+}
+
+// FromAdmin runs before the engine checks identity, time and sequence.
+// A low reply is evidence for a request, never confirmation of a reset.
+func (p *upstreamReset) lowReply(m *quickfix.Message, id quickfix.SessionID, expected, seq int) string {
+	const check = "Check sequence state with the counterparty before resetting"
+	if !p.auto || p.attempted || p.currentLow != nil || seq <= 0 ||
+		!m.IsMsgTypeOf("A") || !freshPeerMessage(m, id, p.now()) {
+		return check
+	}
+	stamp, _ := m.Header.GetTime(52)
+	if prev := p.previousLow; prev != nil && prev.expected == expected {
+		if !stamp.After(prev.stamp) {
+			return check
+		}
+		p.retry = true
+		p.observer.Operational("two consecutive low upstream Logons, requesting reset once on next connection")
+		return "Waiting for a confirmed upstream reset on the next connection"
+	}
+	p.currentLow = &upstreamLowLogon{expected: expected, stamp: stamp}
+	return "Another consecutive low Logon will trigger one upstream reset request"
 }
 
 func (p *upstreamReset) loggedOn() error {
@@ -83,6 +117,7 @@ func (p *upstreamReset) loggedOn() error {
 		}
 	}
 	p.retry, p.attempted, p.requested = false, false, false
+	p.previousLow, p.currentLow = nil, nil
 	return nil
 }
 

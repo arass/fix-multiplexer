@@ -15,6 +15,146 @@ type failedResetStore struct{ quickfix.MessageStore }
 
 func (failedResetStore) Reset() error { return errors.New("synthetic store failure") }
 
+func TestUpstreamLowLogonPair(t *testing.T) {
+	id := quickfix.SessionID{BeginString: "FIX.4.4", SenderCompID: "DEST", TargetCompID: "SOURCE"}
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"ordinary", true}, {"normal flag N", true}, {"both at one", true},
+		{"disabled", false}, {"lost connection", false}, {"wrong session", false},
+		{"replay", false}, {"original time", false}, {"stale", false},
+		{"same timestamp", false}, {"zero", false}, {"target changed", false},
+		{"gap", false}, {"success", false}, {"logout", false}, {"invalid flag", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, now := testStore(t, 0)
+			if err := store.SetNextTargetMsgSeqNum(4176); err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			p := upstreamReset{auto: tc.name != "disabled", store: store, observer: observability.New(&logs), now: func() time.Time { return *now }}
+			p.outgoing(framed("A"))
+			first := framed("A")
+			first.Header.SetInt(34, 1)
+			if tc.name == "normal flag N" {
+				first.Body.SetBool(141, false)
+			}
+			if p.incoming(first, id) != nil || p.retry {
+				t.Fatal("first low reply armed a reset")
+			}
+			p.disconnected()
+			p.disconnected() // duplicate notification for the same failed attempt
+			if tc.name == "lost connection" {
+				p.outgoing(framed("A"))
+				p.disconnected()
+			}
+			p.outgoing(framed("A"))
+			second := framed("A")
+			second.Header.SetInt(34, 4)
+			second.Header.SetString(52, "20260101-12:00:01.000")
+			switch tc.name {
+			case "normal flag N":
+				second.Body.SetBool(141, false)
+			case "both at one":
+				second.Header.SetInt(34, 1)
+			case "wrong session":
+				second.Header.SetString(49, "OTHER")
+			case "replay":
+				second.Header.SetBool(43, true)
+			case "original time":
+				second.Header.SetString(122, "20260101-12:00:00.000")
+			case "stale":
+				*now = now.Add(5 * time.Minute)
+			case "same timestamp":
+				second.Header.SetString(52, "20260101-12:00:00.000")
+			case "zero":
+				second.Header.SetInt(34, 0)
+			case "target changed":
+				if err := store.SetNextTargetMsgSeqNum(4177); err != nil {
+					t.Fatal(err)
+				}
+			case "gap":
+				second.Header.SetInt(34, 4177)
+			case "success":
+				second.Header.SetInt(34, 4176)
+			case "logout":
+				second.Header.SetString(35, "5")
+			case "invalid flag":
+				second.Body.SetString(141, "?")
+			}
+			if err := p.incoming(second, id); (err != nil) != (tc.name == "invalid flag") {
+				t.Fatalf("unexpected Logon decision: %v", err)
+			}
+			if tc.name == "success" {
+				if err := p.loggedOn(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p.disconnected()
+			next := framed("A")
+			p.outgoing(next)
+			flag, _ := next.Body.GetBool(141)
+			if flag != tc.want || p.retry || p.attempted != tc.want {
+				t.Fatalf("reset request=%t, want %t", flag, tc.want)
+			}
+		})
+	}
+}
+
+func TestLowLogonRetryRearmsOnlyAfterSuccess(t *testing.T) {
+	id := quickfix.SessionID{BeginString: "FIX.4.4", SenderCompID: "DEST", TargetCompID: "SOURCE"}
+	store, now := testStore(t, 0)
+	old := framed("D").Bytes()
+	if err := store.SaveMessageAndIncrNextSenderMsgSeqNum(1, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetNextTargetMsgSeqNum(4176); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	p := upstreamReset{auto: true, store: store, observer: observability.New(&logs), now: func() time.Time { return *now }}
+	ordinary := func(seq int, wantRetry bool) {
+		t.Helper()
+		*now = now.Add(time.Second)
+		out := framed("A")
+		p.outgoing(out)
+		reply := framed("A")
+		reply.Header.SetInt(34, seq)
+		reply.Header.SetString(52, now.Format("20060102-15:04:05.000"))
+		if out.Body.Has(141) || p.incoming(reply, id) != nil || p.retry != wantRetry {
+			t.Fatalf("wrong retry state at %d", seq)
+		}
+		if seq == 4176 {
+			if err := p.loggedOn(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p.disconnected()
+	}
+	ordinary(2532, false)
+	ordinary(2535, true)
+	p.outgoing(framed("A"))
+	refusal := framed("A")
+	refusal.Header.SetInt(34, 1)
+	refusal.Body.SetBool(141, false)
+	if !p.requested || p.incoming(refusal, id) == nil {
+		t.Fatal("accepted unconfirmed reset")
+	}
+	p.disconnected()
+	records, err := store.GetMessages(1, 1)
+	if err != nil || len(records) != 1 || !bytes.Equal(records[0], old) || store.NextTargetMsgSeqNum() != 4176 || store.NextSenderMsgSeqNum() != 2 {
+		t.Fatal("refusal lost durable history")
+	}
+	ordinary(2538, false)
+	ordinary(2541, false)
+	ordinary(4176, false)
+	ordinary(1, false)
+	ordinary(4176, false)
+	ordinary(1, false)
+	ordinary(4, true)
+}
+
 func TestResetCommitFailureBlocksRouting(t *testing.T) {
 	c := runtimeConfig(t)
 	r, err := New(c)
