@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"fix-multiplexer/internal/config"
 	"fix-multiplexer/internal/observability"
 	"fix-multiplexer/internal/testfix"
 	"github.com/quickfixgo/quickfix"
@@ -23,9 +24,13 @@ func TestExtendedOrderSessions(t *testing.T) {
 	}
 }
 
-func runOrderSessions(t *testing.T, mode string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+type orderPeer struct {
+	*testfix.Peer
+	id quickfix.SessionID
+}
+
+func startOrderSessions(t *testing.T, ctx context.Context, mode string, logging config.Logging, logs *bytes.Buffer) (clientPeer, venuePeer orderPeer) {
+	t.Helper()
 	listen := func() net.Listener {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -55,15 +60,9 @@ func runOrderSessions(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer acceptor.Stop()
-	var logs bytes.Buffer
-	if mode == "proxy" {
-		c.Logging.Level, c.Logging.Mode = "debug", "messages"
-		c.Logging.RedactTags = []string{"65"}
-		// Read after the runtime and both peers have stopped.
-		defer func() { checkDeliveryTrace(t, logs.String()) }()
-	}
-	r, err := New(c, observability.New(&logs))
+	t.Cleanup(func() { acceptor.Stop() })
+	c.Logging = logging
+	r, err := New(c, observability.New(logs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +70,7 @@ func runOrderSessions(t *testing.T, mode string) {
 	if err = r.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer r.Stop()
+	t.Cleanup(func() { r.Stop() })
 	wait(t, ctx, venue.Logons)
 	cs, clientID, err := testfix.Settings(c.Downstream.Clients[0].Sender, c.Downstream.Target, c.Downstream.Listen, orderDictionary, true)
 	if err != nil {
@@ -81,9 +80,25 @@ func runOrderSessions(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer initiator.Stop()
+	t.Cleanup(initiator.Stop)
 	wait(t, ctx, client.Logons)
 	waitLogged(t, ctx, r, 2)
+	return orderPeer{client, clientID}, orderPeer{venue, venueID}
+}
+
+func runOrderSessions(t *testing.T, mode string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var logs bytes.Buffer
+	logging := config.Defaults().Logging
+	if mode == "proxy" {
+		logging = config.Logging{Level: "debug", Mode: "messages", RedactTags: []string{"65"}}
+		// Register first so the runtime and peers stop before we read the log.
+		t.Cleanup(func() { checkDeliveryTrace(t, logs.String()) })
+	}
+	down, up := startOrderSessions(t, ctx, mode, logging, &logs)
+	client, clientID := down.Peer, down.id
+	venue, venueID := up.Peer, up.id
 
 	stock := testfix.Order("stock")
 	stock.Body.SetString(47, "A")
@@ -169,6 +184,122 @@ func runOrderSessions(t *testing.T, mode string) {
 			checkOrderBody(t, typ, m, replayed)
 		}
 	}
+}
+
+// TestOrderExecutionRoundTrip checks what both external FIX peers actually
+// receive. The venue can only produce reports from orders delivered over TCP.
+func TestOrderExecutionRoundTrip(t *testing.T) {
+	for _, mode := range []string{"metadata", "messages"} {
+		for _, level := range []string{"info", "debug"} {
+			t.Run(mode+"/"+level, func(t *testing.T) {
+				runOrderRoundTrip(t, config.Logging{Mode: mode, Level: level, RedactTags: []string{"44"}})
+			})
+		}
+	}
+}
+
+func runOrderRoundTrip(t *testing.T, logging config.Logging) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var logs bytes.Buffer
+	t.Cleanup(func() { checkRoundTripLogging(t, logging, logs.String()) })
+	client, venue := startOrderSessions(t, ctx, "proxy", logging, &logs)
+
+	// Keep both orders in flight so matching by arrival order won't work.
+	orders := []*quickfix.Message{testfix.Order("limit-A"), testfix.Order("limit-B")}
+	for i, price := range []string{"12.3400", "12.3500"} {
+		order := orders[i]
+		order.Body.SetString(1, "SYNTHETIC")
+		order.Body.SetString(18, "6")
+		order.Body.SetInt(38, 10+i)
+		order.Body.SetString(44, price)
+		order.Body.SetString(47, "A")
+		order.Body.SetString(336, "3")
+		if err := quickfix.SendToTarget(order, client.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	received := make([]*quickfix.Message, len(orders))
+	for i, order := range orders {
+		received[i] = receiveOrderMessage(t, ctx, venue, "D", order)
+	}
+
+	// Reject the second order first, then acknowledge the first. Build the
+	// reply from the venue's copy, including the account and client order ID.
+	for i := len(received) - 1; i >= 0; i-- {
+		body := &received[i].Body
+		id, err := body.GetString(11)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := testfix.Report(id)
+		report.Body.SetString(37, "order-"+id)
+		report.Body.SetString(17, "execution-"+id)
+		for _, tag := range []quickfix.Tag{1, 38, 40, 44, 54, 55, 59} {
+			value, err := body.GetString(tag)
+			if err != nil {
+				t.Fatalf("venue missing order tag %d", tag)
+			}
+			report.Body.SetString(tag, value)
+			if tag == 38 {
+				report.Body.SetString(151, value)
+			}
+		}
+		if i == 1 {
+			report.Body.SetString(150, "8")
+			report.Body.SetString(39, "8")
+			report.Body.SetString(151, "0")
+			report.Body.SetString(58, "synthetic venue rejection")
+		}
+		if err := quickfix.SendToTarget(report, venue.id); err != nil {
+			t.Fatal(err)
+		}
+		receiveOrderMessage(t, ctx, client, "8", report)
+	}
+}
+
+func checkRoundTripLogging(t *testing.T, logging config.Logging, logs string) {
+	t.Helper()
+	for _, bad := range []string{"SYNTHETIC", "12.3400", "12.3500", "synthetic venue rejection", "socket_trace_incomplete", "socket_write_failed"} {
+		if strings.Contains(logs, bad) {
+			t.Error("sensitive field exposed or socket tracing failed")
+		}
+	}
+	// Two orders and two reports, each logged at reception and handoff.
+	wantBodies, wantWrites := 0, 0
+	if logging.Mode == "messages" {
+		wantBodies = 8
+	}
+	if logging.Level == "debug" {
+		wantWrites = 4
+	}
+	for _, marker := range []string{`"fix":`, "|1=[redacted]|", "|44=[redacted]|"} {
+		if count := strings.Count(logs, marker); count != wantBodies {
+			t.Errorf("logged %s %d times, want %d", marker, count, wantBodies)
+		}
+	}
+	if count := strings.Count(logs, "socket_written"); count != wantWrites {
+		t.Errorf("logged %d socket writes, want %d", count, wantWrites)
+	}
+}
+
+func receiveOrderMessage(t *testing.T, ctx context.Context, peer orderPeer, typ string, sent *quickfix.Message) *quickfix.Message {
+	t.Helper()
+	got, err := testfix.Receive(ctx, peer.Messages)
+	if err != nil {
+		t.Fatalf("%s waiting for %s: %v", peer.id.SenderCompID, typ, err)
+	}
+	for tag, want := range map[quickfix.Tag]string{8: peer.id.BeginString, 49: peer.id.TargetCompID, 56: peer.id.SenderCompID} {
+		if value, err := got.Header.GetString(tag); err != nil || value != want {
+			t.Fatalf("%s: wrong session header tag %d", typ, tag)
+		}
+	}
+	if len(got.Body.Tags()) != len(sent.Body.Tags()) {
+		t.Fatalf("%s: body field count changed", typ)
+	}
+	checkOrderBody(t, typ, sent, got)
+	return got
 }
 
 func checkDeliveryTrace(t *testing.T, logs string) {
