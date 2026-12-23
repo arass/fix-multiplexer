@@ -3,17 +3,50 @@ name: Publish versioned GHCR image
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing release tag to recover using the workflow on main
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  resolve:
+    if: (github.event_name == 'push' && github.event.created && !github.event.deleted) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.resolve.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: resolve
+        name: Resolve release tag to an exact commit
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && ${#VERSION} -le 128 ]]
+          commit="$(git rev-parse --verify "refs/tags/$VERSION^{commit}")"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            git merge-base --is-ancestor "$commit" HEAD
+          else
+            test "$commit" = "$(git rev-parse HEAD)"
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
   checks:
-    if: github.event.created && !github.event.deleted
+    needs: resolve
     uses: ./.github/workflows/ci.yml
+    with:
+      release_commit: ${{ needs.resolve.outputs.commit }}
 
   publish:
-    needs: checks
+    needs: [resolve, checks]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -22,11 +55,12 @@ jobs:
       group: ghcr-release
       cancel-in-progress: false
     env:
-      VERSION: ${{ github.ref_name }}
+      VERSION: ${{ inputs.version || github.ref_name }}
     steps:
       - name: Check out release and tags
         uses: actions/checkout@v7
         with:
+          ref: ${{ needs.resolve.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -74,17 +108,33 @@ jobs:
           repository="ghcr.io/${GITHUB_REPOSITORY,,}"
           image="$repository:$VERSION"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # GHCR sometimes reports a missing blob just after accepting the layers.
+          push_image() {
+            local delay output
+            for delay in 5 15 0; do
+              if output=$(docker push "$1" 2>&1); then
+                printf '%s\n' "$output"
+                return 0
+              fi
+              printf '%s\n' "$output" >&2
+              if [[ "$output" != *"unknown blob"* || "$delay" == 0 ]]; then
+                return 1
+              fi
+              echo "Retrying $1 in ${delay}s with the same image" >&2
+              sleep "$delay"
+            done
+          }
           # A retry after a failed latest push must reuse the published bytes.
           if result="$(docker buildx imagetools inspect "$image" 2>&1)"; then
             docker pull "$image"
             test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$COMMIT"
           elif [[ "$result" == *"$image: not found"* || "$result" == *"manifest unknown"* ]]; then
-            docker push "$image"
+            push_image "$image"
           else
             printf '%s\n' "$result" >&2
             exit 1
           fi
           if [[ "$VERSION" == "$NEWEST" ]]; then
             docker tag "$image" "$repository:latest"
-            docker push "$repository:latest"
+            push_image "$repository:latest"
           fi

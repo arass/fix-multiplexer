@@ -28,7 +28,11 @@ git push origin refs/tags/v0.4.0
 
 Only new tags in the form `vMAJOR.MINOR.PATCH` qualify. Prereleases and build suffixes do not trigger publication. Leading zeroes fail validation. Tag updates and deletions do not publish. No `dev` image, GitHub Release page or Docker Hub upload is created. Restrict release tag creation to trusted maintainers with a GitHub ruleset.
 
+If GHCR reports `unknown blob`, the workflow retries the same image after 5 seconds and again after 15 seconds. Other push errors stop the job immediately.
+
 If a run fails, inspect it before retrying. A rerun reuses an existing versioned image with a matching revision label and refuses to replace a different revision. A newer Git tag can block promotion of an older version to `latest` even if that newer build failed. Never move a release tag to ship a fix. Use a new version.
+
+If the publishing workflow itself needed a fix, choose **Actions → Publish versioned GHCR image → Run workflow** on `main` and enter the existing release tag. Recovery requires a tag pointing to a commit in the history of `main`. It runs CI and builds the image from that tagged commit using the updated workflow. The publish job verifies the tag still points to the tested commit.
 
 ## Version policy
 
