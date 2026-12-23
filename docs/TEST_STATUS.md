@@ -1,6 +1,8 @@
 # Acceptance evidence and remaining work
 
-`TestBuildIdentity` checks release metadata, development revisions, local modifications and missing source information. `TestStartupDiagnostics` and `TestStartupEndpointPrivacy` check thresholds, session labels, client policies and secret exclusion. A local Docker build with synthetic release metadata matched its OCI labels, CLI banner and startup events. Both masked and explicitly visible test hosts passed offline container liveness checks. Publishing to GHCR remains a separate manual step.
+`TestBuildIdentity` checks release metadata, development revisions, local modifications and missing source information. `TestStartupDiagnostics` and `TestStartupEndpointPrivacy` check thresholds, session labels, client policies and secret exclusion. A local Docker build with synthetic release metadata matched its OCI labels, CLI banner and startup events. Both masked and explicitly visible test hosts passed offline container liveness checks. Publication requires an explicit release tag.
+
+`TestReleaseWorkflow` runs the tag selection and publication scripts on Linux with fake Git and Docker commands. Cases include numeric version order, older versions, matching retries, conflicting revisions, registry failure and invalid tags.
 
 `TestExtendedOrderSessions/proxy` checks masked order and execution report traces on both FIX sessions, socket writes, a large order spanning TLS records and multileg replay. `TestTrace*` covers masking, malformed or ambiguous content, split and combined writes, correlation bounds and recovery after failures. `TestWriteObservationReportsActualSocketFailure` exercises an actual closed connection. These tests use synthetic messages and local peers.
 

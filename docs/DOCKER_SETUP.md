@@ -6,10 +6,10 @@ For a shared server, install and run one container on that server. Developers co
 
 ## Choose a published or locally built image
 
-The versioned image is `ghcr.io/arass/fix-multiplexer:v0.1.0`. From PowerShell, pull it and set `$Image` for the commands below:
+The versioned image is `ghcr.io/arass/fix-multiplexer:v0.4.0`. From PowerShell, pull it and set `$Image` for the commands below:
 
 ```powershell
-$Image = "ghcr.io/arass/fix-multiplexer:v0.1.0"
+$Image = "ghcr.io/arass/fix-multiplexer:v0.4.0"
 docker pull $Image
 ```
 
@@ -26,7 +26,7 @@ Choose either route, then use the same config and run commands below. In a new P
 
 ### Check the executable version
 
-For builds with [startup identification](OPERATIONS.md#identifying-a-build), run `docker run --rm --network none $Image --version`. Older releases may lack the flag. The manual publishing workflow supplies the version, Git revision and build time to the executable and OCI image labels.
+For builds with [startup identification](OPERATIONS.md#identifying-a-build), run `docker run --rm --network none $Image --version`. Older releases may lack the flag. The [release tag workflow](GITHUB_PUBLISHING.md) supplies the version, Git revision and build time to the executable and OCI image labels.
 
 The local Docker build excludes `.git`. To identify a local image from a clean checkout, pass the revision and UTC time explicitly. A local build defaults to version `dev`.
 

@@ -38,11 +38,13 @@ This is best-effort, **Drop Copy-style fanout** over the gateway's existing upst
 Try the published image without building from source. This runs the isolated mock demo:
 
 ```sh
-docker pull ghcr.io/arass/fix-multiplexer:v0.1.0
-docker run --rm --network none ghcr.io/arass/fix-multiplexer:v0.1.0 -demo
+docker pull ghcr.io/arass/fix-multiplexer:v0.4.0
+docker run --rm --network none ghcr.io/arass/fix-multiplexer:v0.4.0 -demo
 ```
 
 If the GHCR package is public, it can be pulled anonymously. If it is private, authenticate with a GitHub token that has `read:packages` access first. For deployment configuration, see the [Docker setup guide](docs/DOCKER_SETUP.md).
+
+[Release tags](docs/GITHUB_PUBLISHING.md) publish versioned images to GHCR after CI passes. Pin the version for predictable upgrades. The `latest` tag follows the newest release.
 
 ## Check the installed version
 

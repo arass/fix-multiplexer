@@ -6,7 +6,7 @@ The default upstream policy includes `AB` and `AC`. Existing explicit allowlists
 
 ## Current state
 
-[Build identification](OPERATIONS.md#identifying-a-build) is available through `--version` and structured startup events. The manual image workflow supplies release metadata and checks the executable before publishing. Existing configurations keep the upstream hostname masked.
+[Build identification](OPERATIONS.md#identifying-a-build) is available through `--version` and structured startup events. The [tag-triggered image workflow](GITHUB_PUBLISHING.md) supplies release metadata and checks the executable before publishing. Existing configurations keep the upstream hostname masked.
 
 The gateway now supports [application delivery tracing](OPERATIONS.md#tracing-an-order). Debug metadata distinguishes engine handoff from completed external writes on both sides. The optional `messages` mode adds masked application frames to the engine events. Existing deployments retain metadata-only logging. A completed write cannot confirm remote processing.
 
@@ -16,7 +16,7 @@ Automatic upstream reset requests use a one-second retry delay. A fresh sequence
 
 The runtime image now defines a Docker `/live` health check. The Docker setup guide mounts the active configuration at the probe's expected path and documents custom paths, disabled management and the difference between liveness and readiness. Native formatting, vet, unit tests and the short coverage gate passed. After the default Docker builder failed with `exec /bin/sh: exec format error`, inspection found empty system executables in its cached Go image. A fresh isolated builder successfully built the unchanged Dockerfile using the same base image digest. The resulting image passed configuration validation and the network-isolated three-client demo; Docker reported it healthy while `/ready` reported not ready with no upstream or clients. The default builder's cache was not repaired. Native race testing requires cgo. The published image is unchanged.
 
-Workflow maintenance: CI and GHCR publishing now pin `ubuntu-24.04`, use `actions/checkout@v7`, and use `actions/setup-go@v7` where Go setup is needed. Official action metadata was checked for Node 24 support; Ubuntu pinning follows GitHub's migration guidance. Local YAML validation passed for both workflows (seven jobs, seven checkout steps, three setup-go steps), including the existing Go version, manual-only publish trigger, package permission and disabled publish checkout credential persistence. Whitespace checks passed. No GitHub workflow was dispatched and no image was published; remote runner execution remains to be verified after pushing. Application tests were not repeated for this workflow-only change; their latest executed results and environment blockers are recorded below.
+Branch and pull request checks use the same reusable CI workflow as version tags. A release builds the stamped image after the checks pass and verifies its version and offline behavior before pushing to GHCR. GitHub runners remain pinned to Ubuntu 24.04.
 
 Optional file subscribers are implemented under `outputs`, independently of downstream logons, with JSONL records, original upstream snapshot bytes encoded as base64, explicit `poss_dup_flag`, `orig_sending_time` and upstream sequence metadata. Global fanout allow/deny policy and per-output receive lists select application messages. Administrative/generated traffic and outbound replay callbacks are excluded. Each output has a bounded queue, one syncing writer, UTC-day/size rotation, file-count retention and a separate directory lease. Capture errors latch the output unhealthy, count dropped/uncertain records, make readiness false and leave ordinary FIX routing running. Configuration, Docker host mounts, sensitive-file handling, crash recovery and limitations are documented in `docs/FILE_OUTPUTS.md`. The example enables no output by default, and `dropcopy/` is excluded from Git and Docker context. `docs/FUTURE.md` remains untracked as requested.
 
@@ -34,7 +34,7 @@ The GitHub interoperability fixture timed out at initialization; the log did not
 
 README documents FIX Drop Copy and read-only subscribers, session sharing and QuickFIX/Go examples. It links to the example configuration and relevant source files, and explains live-only delivery and the limits of the upstream feed. Local link targets and whitespace were checked.
 
-The manual-only GHCR workflow published `ghcr.io/arass/fix-multiplexer:v0.1.0` after its Docker test and smoke gates passed. README and Docker setup now explain pulling the published version as well as building locally. Package visibility remains independently controlled in GHCR settings; verify anonymous pulls before advertising it as public. The workflow does not publish automatically, change visibility, create Git tags or integrate Docker Hub.
+The original `v0.1.0` GHCR image was published manually. From `v0.4.0`, release tags select images for publication. Package access remains a separate setting in GHCR.
 
 Gitleaks v8.30.1 scanned 44 reachable local commits with `--all` and reported no secrets. The owner then authorized rewriting local history to replace the historical counterparty name; all 45 rewritten commit trees were checked, and the cleaned branch was force-pushed with authorization. Existing clones, backups or cached copies may retain the old history. The scanner image was removed afterward.
 
@@ -48,7 +48,7 @@ Per-client read-only and receive filtering has an implementation checkpoint. Rea
 
 The Docker test target passed formatting, vet, short tests, the coverage gate (config 100%, gateway 97.3%, fixadapter 90.4%, sessions 100%, retention 92.6%), full race-enabled integration and routing soak. The final extended recovery and multi-character socket tests also passed separately under the race detector. The focused socket tests passed repeatedly on Windows; `go test ./...` passed.
 
-Phases 1–5 have working implementations and local regression evidence. Independent-engine interoperability, extended socket soak, linked-module/license inventory and clean-checkout demo reproduction passed. The gateway, durable recovery, offline retention, bounded transport, TLS/mTLS, metadata logging, health and metrics are implemented. The owner chose Apache 2.0 and published the initial source and image; future version releases remain manual. User decisions in docs/CODEX_TASK.md take precedence over earlier suggestions.
+Phases 1–5 have working implementations and local regression evidence. Independent-engine interoperability, extended socket soak, linked-module/license inventory and clean-checkout demo reproduction passed. The gateway, durable recovery, offline retention, bounded transport, TLS/mTLS, metadata logging, health and metrics are implemented. The owner chose Apache 2.0 and published the initial source and image; each release requires an explicit Git tag. User decisions in docs/CODEX_TASK.md take precedence over earlier suggestions.
 
 ## Completed
 
