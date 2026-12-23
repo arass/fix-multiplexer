@@ -6,7 +6,7 @@ For a shared server, install and run one container on that server. Developers co
 
 ## Choose a published or locally built image
 
-The versioned image is `ghcr.io/arass/fix-multiplexer:v0.4.0`. From PowerShell, pull it and set `$Image` for the commands below:
+For a quick trial, use `ghcr.io/arass/fix-multiplexer:latest`. For a shared gateway, pin a tested version or digest so a later pull gives you the same build. This PowerShell example pins `v0.4.0` and sets `$Image` for the commands below.
 
 ```powershell
 $Image = "ghcr.io/arass/fix-multiplexer:v0.4.0"

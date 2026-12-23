@@ -35,16 +35,13 @@ This is best-effort, **Drop Copy-style fanout** over the gateway's existing upst
 
 ## Quick start: published Docker image
 
-Try the published image without building from source. This runs the isolated mock demo:
+Pull the latest release and run the isolated mock demo in one command.
 
 ```sh
-docker pull ghcr.io/arass/fix-multiplexer:v0.4.0
-docker run --rm --network none ghcr.io/arass/fix-multiplexer:v0.4.0 -demo
+docker run --rm --pull=always --network none ghcr.io/arass/fix-multiplexer:latest -demo
 ```
 
-If the GHCR package is public, it can be pulled anonymously. If it is private, authenticate with a GitHub token that has `read:packages` access first. For deployment configuration, see the [Docker setup guide](docs/DOCKER_SETUP.md).
-
-[Release tags](docs/GITHUB_PUBLISHING.md) publish versioned images to GHCR after CI passes. Pin the version for predictable upgrades. The `latest` tag follows the newest release.
+The [release workflow](docs/GITHUB_PUBLISHING.md) updates `latest` when the newest release passes CI and publishes. The demo checks for a new image each time you run it. For a shared gateway, [pin a version or digest](docs/DOCKER_SETUP.md#choose-a-published-or-locally-built-image) so you control when it upgrades.
 
 ## Check the installed version
 
