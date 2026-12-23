@@ -12,6 +12,10 @@ jobs:
           go-version: '1.27.3'
       - run: test -z "$(gofmt -l cmd internal scripts)"
       - run: go vet ./...
+      - name: Check native build revision without configuration
+        run: |
+          go build -o "$RUNNER_TEMP/fix-multiplexer" ./cmd/fix-multiplexer
+          "$RUNNER_TEMP/fix-multiplexer" --version -config /missing.yaml | grep -F "fix-multiplexer dev (${GITHUB_SHA:0:12}"
       - run: go test -short -coverprofile=coverage.out ./...
       - run: go run ./scripts/check-coverage.go coverage.out
       - run: go test -race ./...
@@ -28,6 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t fix-multiplexer .
+      - run: docker run --rm --network none fix-multiplexer --version -config /missing.yaml | grep -F "fix-multiplexer dev (unknown)"
       - run: docker run --rm fix-multiplexer -check-config
       - run: docker run --rm fix-multiplexer -demo
       - run: docker compose -f examples/docker-compose.yml up --build --abort-on-container-exit --exit-code-from smoke

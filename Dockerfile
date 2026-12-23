@@ -1,9 +1,16 @@
+ARG VERSION=dev
+ARG COMMIT=unknown
 FROM golang:1.27.3 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /fix-multiplexer ./cmd/fix-multiplexer
+ARG VERSION
+ARG COMMIT
+ARG BUILT_AT=unknown
+RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+    -ldflags "-X fix-multiplexer/internal/buildinfo.version=$VERSION -X fix-multiplexer/internal/buildinfo.commit=$COMMIT -X fix-multiplexer/internal/buildinfo.builtAt=$BUILT_AT" \
+    -o /fix-multiplexer ./cmd/fix-multiplexer
 RUN mkdir -p /state/upstream /state/downstream && chmod 700 /state /state/upstream /state/downstream
 
 FROM build AS test
@@ -15,7 +22,11 @@ RUN go test -race -tags=integration ./...
 RUN go test -race -tags=soak ./internal/gateway -run TestRoutingSoak -timeout=60s
 
 FROM gcr.io/distroless/static-debian12:nonroot
+ARG VERSION
+ARG COMMIT
 LABEL org.opencontainers.image.title="FIX Multiplexer" \
+      org.opencontainers.image.version="$VERSION" \
+      org.opencontainers.image.revision="$COMMIT" \
       org.opencontainers.image.description="FIX 4.4 session multiplexer and application gateway" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.vendor="Informed Technology Business Solutions LLC"

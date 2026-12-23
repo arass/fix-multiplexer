@@ -14,6 +14,29 @@ go run ./cmd/fix-multiplexer -config config/example.yaml
 
 The demo uses synthetic data and temporary stores. The daemon uses configured durable stores. Default MsgTypes toward upstream: D, F, G, H, V, x; downstream defaults are 8, 9, j, W, X, Y, y, as listed in the example. `fanout.deny_message_types` overrides both the downstream-to-upstream and upstream-to-downstream allowlists; administrative types cannot enter either application path. Unsupported or read-only downstream submissions receive a gateway BusinessMessageReject. Upstream types outside fanout policy are counted as drops. See the [example configuration](../config/example.yaml) for client-specific settings.
 
+## Identifying a build
+
+Run `fix-multiplexer --version` or `docker exec fix-multiplexer /app/fix-multiplexer --version`. This prints a one-line summary without opening a configuration file, touching a session store or starting a listener. It works even when configuration validation fails.
+
+At `info` or `debug`, the daemon records two events immediately after configuration validation.
+
+- `build_info` includes the version, full commit, working tree status, UTC build timestamp, Go version and target platform. The command line shortens the commit to 12 characters. A `-dirty` suffix means Go detected local changes when compiling, which can include untracked files. A null `dirty` value means the build recorded no working tree status.
+- `startup_config` shows the effective reset and reconnect policies, validation mode, FIX version, dictionary filename, TLS flags, filtered endpoint information, message lists, client counts, file output count and logging settings. These describe the selected configuration. Check `session` and `/ready` separately for connection status.
+
+At `debug`, `startup_limits` records queue and message limits. Each `client_policy` uses the same hashed session label as delivery logs. For `receive_message_types`, null inherits the global fanout list and an empty array blocks application broadcasts. The global deny list takes precedence. Source IP restrictions appear as a flag and count. Credential references, raw CompIDs and directory paths are omitted.
+
+Published images built with this workflow embed the selected release, commit and UTC build time. Local Go builds use `dev` and Go's embedded revision when available. Archive builds and local Docker builds without metadata report an unknown revision. A missing build timestamp is `unknown`. No Git installation is required at runtime.
+
+For a versioned native build from a Git checkout, set the release and UTC timestamp at link time. Go supplies the commit and working tree state. Replace the example version with the release you are building.
+
+```sh
+pkg=fix-multiplexer/internal/buildinfo
+go build -ldflags "-X $pkg.version=v1.2.3 -X $pkg.builtAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o fix-multiplexer ./cmd/fix-multiplexer
+./fix-multiplexer --version
+```
+
+For a source archive with a known revision, add `-X $pkg.commit=$COMMIT` to the same linker flags. See [local Docker builds](DOCKER_SETUP.md#check-the-executable-version) for the equivalent build arguments.
+
 ## Tracing an order
 
 For one controlled test, edit the existing `logging` section, preserve any existing `redact_tags`, and restart with the same session stores. Use `metadata` instead of `messages` if you only need transmission stages.

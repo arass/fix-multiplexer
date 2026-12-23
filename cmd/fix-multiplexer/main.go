@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"fix-multiplexer/internal/buildinfo"
 	"fix-multiplexer/internal/config"
 	"fix-multiplexer/internal/demo"
 	"fix-multiplexer/internal/fixadapter"
@@ -20,6 +21,7 @@ import (
 )
 
 func main() {
+	version := flag.Bool("version", false, "print executable build information and exit")
 	path := flag.String("config", "config/example.yaml", "YAML configuration file")
 	check := flag.Bool("check-config", false, "validate configuration and exit")
 	demoFlag := flag.Bool("demo", false, "run a synthetic local three-client FIX smoke scenario")
@@ -29,6 +31,10 @@ func main() {
 	dryRun := flag.Bool("dry-run", true, "preview maintenance without deleting or resetting state")
 	probe := flag.String("probe", "", "query local live, ready or metrics endpoint and exit")
 	flag.Parse()
+	if *version {
+		fmt.Println(buildinfo.Current())
+		return
+	}
 	if *demoFlag {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -97,6 +103,8 @@ func main() {
 		return
 	}
 	observer := observability.New(os.Stderr)
+	observer.SetLevel(c.Logging.Level)
+	observer.Startup(buildinfo.Current(), c)
 	startup := time.AfterFunc(c.Service.StartupTimeout, func() {
 		observer.OperationalError("startup deadline exceeded; inspect store leases before retrying")
 		os.Exit(1)

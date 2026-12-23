@@ -41,11 +41,15 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           docker build \
+            --build-arg "VERSION=$VERSION" \
+            --build-arg "COMMIT=$GITHUB_SHA" \
+            --build-arg "BUILT_AT=$built_at" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.created=$built_at" \
             -t "$image" .
+          docker run --rm --network none "$image" --version | grep -F "fix-multiplexer $VERSION (${GITHUB_SHA:0:12}) built_at=$built_at "
           docker run --rm --network none "$image" -check-config
           docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m "$image" -demo
 

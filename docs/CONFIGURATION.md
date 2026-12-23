@@ -56,6 +56,7 @@ Unknown YAML fields are rejected. Durations use Go notation such as `60s` or `8h
 | `retention.disk_warn_bytes`, `disk_limit_bytes` | `1073741824`, `2147483648`; storage warning and combined limit. |
 | `retention.session_limit_bytes` | `67108864`; per-session limit. |
 | `logging.mode` | Defaults to `metadata`. Use `messages` to include [masked application messages](OPERATIONS.md#tracing-an-order) in the gateway log at info or debug. Administrative messages remain metadata-only. |
+| `logging.show_upstream_host` | Defaults to `false`. The [startup summary](OPERATIONS.md#identifying-a-build) shows a stable hashed host label and the port. Set to `true` to display the configured hostname or IP in trusted logs. |
 | `logging.level` | Defaults to `info`. Use `debug` for [upstream administrative diagnostics](OPERATIONS.md#diagnosing-a-failed-logon) and application delivery stages including external socket writes on both sides. `warn` and `error` suppress frame events. Restart to apply changes. |
 | `logging.redact_tags` | Empty by default. Additional tag numbers to mask in application messages and omit from upstream admin fields. Fixed credential masks always apply. Review sensitive extensions before enabling message capture. |
 | `outputs` | Omitted: no file capture. Optional file subscribers with their own receive filters, bounded queues, size/day rotation and file-count retention. See [file output configuration](FILE_OUTPUTS.md). |

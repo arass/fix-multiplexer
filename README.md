@@ -44,6 +44,10 @@ docker run --rm --network none ghcr.io/arass/fix-multiplexer:v0.1.0 -demo
 
 If the GHCR package is public, it can be pulled anonymously. If it is private, authenticate with a GitHub token that has `read:packages` access first. For deployment configuration, see the [Docker setup guide](docs/DOCKER_SETUP.md).
 
+## Check the installed version
+
+Check the running build with `docker exec fix-multiplexer /app/fix-multiplexer --version` or run `fix-multiplexer --version` directly for a native installation. The [startup logs](docs/OPERATIONS.md#identifying-a-build) include the revision and effective settings at info or debug level.
+
 ## Quick start: Docker local build
 
 To build from source instead, run the isolated Compose mock demo from the repository root with Docker installed:

@@ -6,6 +6,8 @@ The default upstream policy includes `AB` and `AC`. Existing explicit allowlists
 
 ## Current state
 
+[Build identification](OPERATIONS.md#identifying-a-build) is available through `--version` and structured startup events. The manual image workflow supplies release metadata and checks the executable before publishing. Existing configurations keep the upstream hostname masked.
+
 The gateway now supports [application delivery tracing](OPERATIONS.md#tracing-an-order). Debug metadata distinguishes engine handoff from completed external writes on both sides. The optional `messages` mode adds masked application frames to the engine events. Existing deployments retain metadata-only logging. A completed write cannot confirm remote processing.
 
 Both sides default to `reset_on_logon: auto`. [Upstream](CONFIGURATION.md#upstream-sequence-resets) requests a reset once after a peer reset signal, a fresh unexpected restart at 1 or two consecutive valid low Logon replies and waits for confirmation before replacing history. Upstream configurations enabling logout or disconnect resets still default to `false` for Logon. Downstream clients can request a reset with `141=Y` and `34=1`. Two consecutive valid low client Logons without tag 141 can also trigger one gateway offer. The gateway requires a matching Heartbeat before replacing that client's history or enabling routing. A successful Logon clears the retry state. Retired sessions still require offline recovery. See [configuration and upgrade guidance](CONFIGURATION.md#downstream-sequence-resets), [diagnostics](OPERATIONS.md#diagnosing-a-failed-logon) and [test evidence](TEST_STATUS.md).

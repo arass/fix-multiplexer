@@ -24,6 +24,19 @@ $Image = "fix-multiplexer:local"
 
 Choose either route, then use the same config and run commands below. In a new PowerShell window, set `$Image` to the selected image first.
 
+### Check the executable version
+
+For builds with [startup identification](OPERATIONS.md#identifying-a-build), run `docker run --rm --network none $Image --version`. Older releases may lack the flag. The manual publishing workflow supplies the version, Git revision and build time to the executable and OCI image labels.
+
+The local Docker build excludes `.git`. To identify a local image from a clean checkout, pass the revision and UTC time explicitly. A local build defaults to version `dev`.
+
+```powershell
+$Commit = git rev-parse HEAD
+$BuiltAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+docker build --build-arg "COMMIT=$Commit" --build-arg "BUILT_AT=$BuiltAt" -t fix-multiplexer:local .
+docker run --rm --network none fix-multiplexer:local --version
+```
+
 ## Give the image to a developer
 
 From a machine that already has the selected image in Docker, export it in PowerShell:

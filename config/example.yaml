@@ -145,6 +145,9 @@ retention:
   disk_limit_bytes: 2147483648 # 2 GiB combined store budget
   session_limit_bytes: 67108864 # 64 MiB per session store budget
 logging:
+  # Startup logs include the upstream port and a hashed host label.
+  # Set true to include the hostname or IP in logs shared with trusted operators.
+  # show_upstream_host: false
   # info logs routing outcomes. debug adds upstream admin metadata and traces
   # application receipt, writer handoff and external socket writes on both sides.
   # warn and error suppress frame traces. Restart to apply changes.
