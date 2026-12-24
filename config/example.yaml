@@ -145,18 +145,22 @@ retention:
   disk_limit_bytes: 2147483648 # 2 GiB combined store budget
   session_limit_bytes: 67108864 # 64 MiB per session store budget
 logging:
-  # Startup logs include the upstream port and a hashed host label.
-  # Set true to include the hostname or IP in logs shared with trusted operators.
+  # Startup logs include both FIX ports and mask both hosts by default.
+  # Enable either setting to show that address in trusted logs.
   # show_upstream_host: false
+  # show_downstream_host: false  # Local bind IP. Docker may publish a different address and port.
   # info logs routing outcomes. debug adds upstream admin metadata and traces
   # application receipt, writer handoff and external socket writes on both sides.
   # warn and error suppress frame traces. Restart to apply changes.
   level: info
   # metadata keeps FIX values out of the log. For a controlled test, messages
   # adds masked application frames at info or debug. Admin payloads stay off.
-  # Order IDs, prices and custom values can still be sensitive. See docs/OPERATIONS.md.
+  # Application Text (58) can include rejection reasons or sensitive details.
+  # Add "58" to redact_tags to hide it. Review order IDs, prices and custom
+  # fields before enabling messages mode. See docs/OPERATIONS.md.
   mode: metadata
-  # Additional tags to mask on both sides, including repeated fields.
+  # Additional tags to mask in logs on both sides, including repeated fields.
+  # This list never changes the messages delivered to clients or counterparties.
   # Built-in credential masking remains active even if this list is empty.
   redact_tags: ["89", "91", "96", "553", "554", "925", "1402", "1404"]
 # Optional file subscriber: add this top-level section to enable capture.

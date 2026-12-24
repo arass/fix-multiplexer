@@ -57,6 +57,7 @@ func TestTraceModesAndMasking(t *testing.T) {
 	for _, typ := range []string{"A", "0", "1", "2", "3", "4", "5", "unknown"} {
 		msg := framed(typ)
 		msg.Body.SetString(11, "sensitive")
+		msg.Body.SetString(58, "private admin text")
 		l.OnIncoming(msg.Bytes())
 		l.OnOutgoing(msg.Bytes())
 	}
@@ -64,13 +65,14 @@ func TestTraceModesAndMasking(t *testing.T) {
 	if logs.Len() != 0 {
 		t.Fatal("admin, unknown or malformed input logged")
 	}
+	tr.redact[58] = true
 	l.OnIncoming(b)
 	l.OnOutgoing(b)
 	tr.write("test", b, len(b), nil)
 	if !bytes.Equal(original, b) || strings.Contains(logs.String(), "sensitive") || strings.Contains(logs.String(), "SOURCE") || strings.Contains(logs.String(), "DEST") {
 		t.Fatal("changed wire bytes or exposed protected fields")
 	}
-	for _, field := range []string{"|11=stock|", "|5001=[redacted]|", "|554=[redacted]|"} {
+	for _, field := range []string{"|11=stock|", "|58=[redacted]|", "|5001=[redacted]|", "|554=[redacted]|"} {
 		if strings.Count(logs.String(), field) != 2 {
 			t.Fatalf("incorrect display for %s", field)
 		}
@@ -83,6 +85,32 @@ func TestTraceModesAndMasking(t *testing.T) {
 	if strings.Contains(logs.String(), "|35=D") || strings.Contains(logs.String(), "|34=77") ||
 		strings.Count(logs.String(), "\"msg_type\":\"redacted\",\"sequence\":0") != 2 {
 		t.Fatal("metadata redaction inconsistent")
+	}
+}
+
+func TestApplicationTextFollowsRedactTags(t *testing.T) {
+	tr, _ := traceTest(t, "upstream")
+	for _, typ := range []string{"D", "8", "9", "j"} {
+		t.Run(typ, func(t *testing.T) {
+			m := framed(typ)
+			m.Body.SetString(58, "invalid limit|check price\n")
+			m.Body.SetString(554, "private")
+			b := m.Bytes()
+			original := bytes.Clone(b)
+			tr.redact = nil
+			visible := tr.render(b)
+			if !strings.Contains(visible, `|58=invalid limit\x7ccheck price\x0a|`) || strings.Contains(visible, "private") {
+				t.Fatal("expected escaped application text and masked credentials")
+			}
+			tr.redact = map[quickfix.Tag]bool{58: true}
+			masked := tr.render(b)
+			if !strings.Contains(masked, "|58=[redacted]|") || strings.Contains(masked, "invalid limit") {
+				t.Fatal("explicit tag 58 mask ignored")
+			}
+			if !bytes.Equal(b, original) {
+				t.Fatal("logging changed the original frame")
+			}
+		})
 	}
 }
 

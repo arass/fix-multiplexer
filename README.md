@@ -9,6 +9,8 @@ Multiple FIX clients         ──>  FIX Multiplexer  ──>  One FIX counterp
 
 Each client has its own FIX session, sequence numbers and resend history. The gateway forwards permitted application messages upstream and fans out permitted messages to connected clients. FIX session administration stays independent on each side. No order ownership database or `ClOrdID` rewriting is used.
 
+**Tested with a third-party FIX counterparty.** During user acceptance testing (UAT), we traced an order from one client through the shared upstream session and verified that a second FIX client received both the acknowledgment and the fill.
+
 Both sides default to normal recovery first. An unexpectedly low upstream Logon at 1 can trigger one [automatic reset request](docs/CONFIGURATION.md#upstream-sequence-resets) after one second. A fresh reply at 1 can confirm that request even if the peer omits tag 141. A confirmed reset ends previous upstream replay. Use `logging.level: debug` for upstream session diagnostics. Two consecutive low client Logons can trigger a reset offer and end that client's prior replay history. See [downstream reset options](docs/CONFIGURATION.md#downstream-sequence-resets) and [Logon diagnostics](docs/OPERATIONS.md#diagnosing-a-failed-logon) before upgrading.
 
 [Live upstream resets](docs/CONFIGURATION.md#live-upstream-resets) are disabled by default. Enable `upstream.allow_live_reset` only by agreement with the counterparty. A successful reset ends the previous upstream replay history.
@@ -80,7 +82,7 @@ To investigate a missing order, [trace its path through the gateway](docs/OPERAT
 
 The default [proxy validation mode](docs/CONFIGURATION.md#application-validation) leaves scalar business-field checks to peers. Use `service.application_validation: strict` for the previous dictionary checks. Writable clients can submit multileg orders (`AB`) and replacements (`AC`) by default. Existing explicit allowlists remain in effect. See [order configuration](docs/CONFIGURATION.md#orders-and-multileg-options) for leg field order and the optional extended dictionary.
 
-Deployment is an operator decision: assess the delivery, recovery and security limits against your requirements. The project makes no production-readiness or venue-certification claim.
+Before deploying to production, assess the gateway's delivery, recovery and security limits against your requirements. The project makes no production-readiness or venue-certification claim. [ITBS offers engineering support](#fix-integration-consulting-and-custom-software-development) for counterparty integration, certification testing and production hardening.
 
 Clients share the counterparty's business context; messages of an allowed type can include other clients' orders. Use trusted participants and sufficiently unique business IDs. Fanout is live-only: a disconnected client misses new messages, although FIX resend can recover previously assigned messages retained in its session store. Delivery and venue acceptance are not guaranteed. FIX 4.2 and version translation are not supported.
 

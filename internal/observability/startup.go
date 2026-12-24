@@ -2,9 +2,11 @@ package observability
 
 import (
 	"log/slog"
+	"net"
 	"net/netip"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"fix-multiplexer/internal/buildinfo"
@@ -19,6 +21,9 @@ func (r *Recorder) Startup(b buildinfo.Info, c config.Config) {
 		"built_at", b.BuiltAt, "go_version", b.GoVersion, "platform", b.Platform)
 
 	u, d := c.Upstream, c.Downstream
+	// Use the same validated listener as QuickFIX, independent of any Docker port mapping.
+	listenHost, port, _ := net.SplitHostPort(d.Listen)
+	listenPort, _ := strconv.Atoi(port)
 	enabled := 0
 	for _, client := range d.Clients {
 		if !client.Disabled {
@@ -36,7 +41,9 @@ func (r *Recorder) Startup(b buildinfo.Info, c config.Config) {
 			"reset_on_logon", u.ResetOnLogon, "reset_on_logout", u.ResetOnLogout,
 			"reset_on_disconnect", u.ResetOnDisconnect, "allow_live_reset", u.AllowLiveReset,
 			"app_message_types", u.AppTypes),
-		slog.Group("downstream", "clients", len(d.Clients), "enabled_clients", enabled,
+		slog.Group("downstream",
+			"listen_host", hostLabel(listenHost, c.Logging.ShowDownstreamHost), "listen_port", listenPort,
+			"clients", len(d.Clients), "enabled_clients", enabled,
 			"tls_enabled", d.TLSEnabled, "require_client_cert", d.TLSEnabled && d.TLS.RequireClientCert,
 			"reset_on_logon", d.ResetOnLogon),
 		slog.Group("fanout", "mode", c.Fanout.Mode, "app_message_types", c.Fanout.AppTypes,

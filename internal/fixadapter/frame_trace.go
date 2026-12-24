@@ -163,7 +163,7 @@ func protectedTag(tag int) bool {
 		return true
 	case 1, 79, 440, 671, 49, 56: // accounts and session identities
 		return true
-	case 58, 161, 355, 444, 496, 868, 927, 929: // text can echo a rejected message
+	case 161, 355, 444, 496, 868, 927, 929: // Application Text (58) follows logging.redact_tags.
 		return true
 	}
 	return false

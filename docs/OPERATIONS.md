@@ -23,6 +23,8 @@ At `info` or `debug`, the daemon records two events immediately after configurat
 - `build_info` includes the version, full commit, working tree status, UTC build timestamp, Go version and target platform. The command line shortens the commit to 12 characters. A `-dirty` suffix means Go detected local changes when compiling, which can include untracked files. A null `dirty` value means the build recorded no working tree status.
 - `startup_config` shows the effective reset and reconnect policies, validation mode, FIX version, dictionary filename, TLS flags, filtered endpoint information, message lists, client counts, file output count and logging settings. These describe the selected configuration. Check `session` and `/ready` separately for connection status.
 
+In `startup_config`, `downstream.listen_port` is the configured port for incoming FIX clients. `upstream.port` is the counterparty's destination port. Both ports are numeric. The local bind IP in `downstream.listen_host` is masked unless `logging.show_downstream_host` is enabled. For Docker, run `docker port fix-multiplexer` on the host to check the published port. For example, with `-p 19879:9879`, the log shows `9879` and clients use host port `19879`.
+
 At `debug`, `startup_limits` records queue and message limits. Each `client_policy` uses the same hashed session label as delivery logs. For `receive_message_types`, null inherits the global fanout list and an empty array blocks application broadcasts. The global deny list takes precedence. Source IP restrictions appear as a flag and count. Credential references, raw CompIDs and directory paths are omitted.
 
 Published images built with this workflow embed the selected release, commit and UTC build time. Local Go builds use `dev` and Go's embedded revision when available. Archive builds and local Docker builds without metadata report an unknown revision. A missing build timestamp is `unknown`. No Git installation is required at runtime.
@@ -64,7 +66,11 @@ Socket writes are traced at debug level. At every log level, `socket_write_faile
 
 At info or debug, `mode: messages` adds the `fix` field to the two engine stages. The display uses `|` between fields and escapes literal pipes, backslashes and non-printable bytes. It preserves field order and repeated tags. Length and checksum describe the original frame. The display cannot be replayed. Only recognized application types qualify. Inbound payloads require a logged-on session. Unparseable messages and administrative payloads are excluded. Binary or ambiguous displays are replaced by `[omitted]`.
 
-The display masks standard credentials, account fields, sender and target CompIDs, selected text fields including tag 58, and every occurrence of configured `redact_tags`. Masking 34 or 35 also replaces the application sequence with 0 or type with `redacted` in metadata. **Order identifiers, instruments, prices, quantities and custom fields can remain visible for every client.** Add masks for your dialect before enabling capture. Protect the logs, bound collector retention and check line-size limits. Restore `mode: metadata` and `level: info` after testing. Logging does not change routing, file outputs or the session stores.
+When upgrading from v0.4.1 or earlier, **review tag 58 if you use `messages` mode**. Application Text (tag 58) is now visible at receipt and handoff. To keep it masked, add `"58"` to your existing `logging.redact_tags` list. For example, `["44", "58"]` hides both price and text. The default `metadata` mode still omits message bodies.
+
+For a rejected execution report (`35=8`, `150=8`), check tag 58 for the reason when tag 103 is absent. Free text can quote sensitive details, even from otherwise masked fields. This includes counterparty text copied into a gateway business reject (`35=j`). Administrative frames remain excluded from message logging.
+
+The display masks standard credentials, account fields, sender and target CompIDs, certain other text fields and every occurrence of configured `redact_tags`. Masking 34 or 35 also replaces the application sequence with 0 or type with `redacted` in metadata. **Order identifiers, instruments, prices, quantities and custom fields can remain visible for every client.** Add masks for your dialect before enabling capture. Protect the logs, bound collector retention and check line-size limits. Restore `mode: metadata` and `level: info` after testing. Logging does not change routing, file outputs or the session stores.
 
 ## Diagnosing a failed Logon
 
@@ -91,7 +97,7 @@ The `upstream_admin` debug events record engine frames. Outbound means handed to
 | Message | Fields to compare |
 |---|---|
 | Logon (`A`) | `sequence` (34), inbound `expected`, `reset_flag` (141, including absent or invalid) and optional `next_expected` (789). For an automatic request, check for outbound 1 with Y, then inbound `phase=reset` at 1 with Y or absent and a successful session event. A live reset Logon is declined unless [live upstream resets](CONFIGURATION.md#live-upstream-resets) are enabled. |
-| Logout (`5`) or Reject (`3`) | `text_category` is a hint derived from tag 58. Unknown text becomes `other`. A Reject can include `reject_code`, `ref_tag` and `ref_seq`. A Logout can include `session_status`. |
+| Logout (`5`) or Reject (`3`) | `text_category` is a hint derived from tag 58. Unknown text becomes `other`. Listing `"58"` in `redact_tags` also suppresses this hint. A Reject can include `reject_code`, `ref_tag` and `ref_seq`. A Logout can include `session_status`. |
 | SequenceReset (`4`) or ResendRequest (`2`) | Check `new_seq` and `gap_fill`, or `begin_seq` and `end_seq`. QuickFIX/Go handles these for the upstream session only. |
 
 At `info`, look for `upstream automatic reset confirmed without tag 141` if the peer restarted at 1 without echoing the flag. The old replay history ends on confirmation. Verify `logged_on=true` and the next counters. An ordinary low Logon outside this handshake cannot confirm a reset.

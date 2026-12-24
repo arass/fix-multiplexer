@@ -22,6 +22,7 @@ func TestStartupDiagnostics(t *testing.T) {
 	c.Upstream.Password.File = private
 	c.Upstream.TLS.KeyFile = private
 	c.Downstream.Target = "SENSITIVE-ACCEPTOR"
+	c.Downstream.Listen = "192.0.2.7:9879"
 	c.Downstream.Clients = []config.Client{
 		{Sender: "SENSITIVE-ONE", AllowedIPs: []string{"192.0.2.5"}, Password: config.Secret{Env: private}},
 		{Sender: "SENSITIVE-TWO", Disabled: true, ReadOnly: true, ReceiveMessageTypes: []string{}},
@@ -44,7 +45,7 @@ func TestStartupDiagnostics(t *testing.T) {
 				return
 			}
 			logs := out.String()
-			for _, hidden := range []string{private, c.Upstream.Host, "192.0.2.5", "password", "key_file"} {
+			for _, hidden := range []string{private, c.Upstream.Host, "192.0.2.5", "192.0.2.7", "password", "key_file"} {
 				if strings.Contains(logs, hidden) {
 					t.Fatalf("exposed %q", hidden)
 				}
@@ -63,6 +64,9 @@ func TestStartupDiagnostics(t *testing.T) {
 			if len(lines) != 2 && level == "info" {
 				t.Fatal("verbose policy at info")
 			}
+			if !strings.Contains(logs, `"listen_port":9879`) {
+				t.Error("missing downstream FIX listener port")
+			}
 			if level == "debug" {
 				if len(lines) != 5 || !strings.Contains(lines[2], "startup_limits") ||
 					!strings.Contains(lines[3], Label("FIX.4.4:SENSITIVE-ACCEPTOR->SENSITIVE-ONE")) ||
@@ -70,6 +74,50 @@ func TestStartupDiagnostics(t *testing.T) {
 					!strings.Contains(lines[4], `"receive_message_types":[]`) {
 					t.Fatal("wrong detail or lost policy distinctions")
 				}
+			}
+		})
+	}
+}
+
+func TestStartupListener(t *testing.T) {
+	for _, tc := range []struct {
+		listen, host     string
+		port             int
+		showDown, showUp bool
+	}{
+		{"0.0.0.0:9879", "0.0.0.0", 9879, false, false},
+		{"192.0.2.7:15555", "192.0.2.7", 15555, false, true},
+		{"[2001:db8::7]:24001", "2001:db8::7", 24001, true, false},
+	} {
+		t.Run(tc.listen, func(t *testing.T) {
+			c := config.Defaults()
+			c.Upstream.Host, c.Upstream.Port = "upstream.example.test", 4567
+			c.Downstream.Listen = tc.listen
+			c.Logging.ShowDownstreamHost, c.Logging.ShowUpstreamHost = tc.showDown, tc.showUp
+			var out bytes.Buffer
+			New(&out).Startup(buildinfo.Info{}, c)
+			var event struct {
+				Upstream struct {
+					Host string
+					Port int
+				}
+				Downstream struct {
+					Host string `json:"listen_host"`
+					Port int    `json:"listen_port"`
+				}
+			}
+			decoder := json.NewDecoder(&out)
+			if err := decoder.Decode(new(json.RawMessage)); err != nil {
+				t.Fatal(err)
+			}
+			if err := decoder.Decode(&event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Downstream.Host != hostLabel(tc.host, tc.showDown) || event.Downstream.Port != tc.port {
+				t.Error("wrong downstream address visibility or listener port")
+			}
+			if event.Upstream.Host != hostLabel(c.Upstream.Host, tc.showUp) || event.Upstream.Port != c.Upstream.Port {
+				t.Error("wrong upstream address visibility or destination port")
 			}
 		})
 	}

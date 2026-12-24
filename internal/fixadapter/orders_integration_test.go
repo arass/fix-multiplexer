@@ -92,7 +92,7 @@ func runOrderSessions(t *testing.T, mode string) {
 	var logs bytes.Buffer
 	logging := config.Defaults().Logging
 	if mode == "proxy" {
-		logging = config.Logging{Level: "debug", Mode: "messages", RedactTags: []string{"65"}}
+		logging = config.Logging{Level: "debug", Mode: "messages", RedactTags: []string{"58", "65"}}
 		// Register first so the runtime and peers stop before we read the log.
 		t.Cleanup(func() { checkDeliveryTrace(t, logs.String()) })
 	}
@@ -261,15 +261,16 @@ func runOrderRoundTrip(t *testing.T, logging config.Logging) {
 
 func checkRoundTripLogging(t *testing.T, logging config.Logging, logs string) {
 	t.Helper()
-	for _, bad := range []string{"SYNTHETIC", "12.3400", "12.3500", "synthetic venue rejection", "socket_trace_incomplete", "socket_write_failed"} {
+	for _, bad := range []string{"SYNTHETIC", "12.3400", "12.3500", "socket_trace_incomplete", "socket_write_failed"} {
 		if strings.Contains(logs, bad) {
 			t.Error("sensitive field exposed or socket tracing failed")
 		}
 	}
 	// Two orders and two reports, each logged at reception and handoff.
-	wantBodies, wantWrites := 0, 0
+	wantBodies, wantWrites, wantReasons := 0, 0, 0
 	if logging.Mode == "messages" {
 		wantBodies = 8
+		wantReasons = 2 // The rejected report at upstream receipt and downstream handoff.
 	}
 	if logging.Level == "debug" {
 		wantWrites = 4
@@ -281,6 +282,9 @@ func checkRoundTripLogging(t *testing.T, logging config.Logging, logs string) {
 	}
 	if count := strings.Count(logs, "socket_written"); count != wantWrites {
 		t.Errorf("logged %d socket writes, want %d", count, wantWrites)
+	}
+	if count := strings.Count(logs, "synthetic venue rejection"); count != wantReasons {
+		t.Errorf("logged %d rejection reasons, want %d", count, wantReasons)
 	}
 }
 
@@ -304,6 +308,9 @@ func receiveOrderMessage(t *testing.T, ctx context.Context, peer orderPeer, typ 
 
 func checkDeliveryTrace(t *testing.T, logs string) {
 	t.Helper()
+	if strings.Count(logs, "|58=[redacted]|") != 2 {
+		t.Error("expected the configured mask on both copies of the stock order")
+	}
 	for _, bad := range []string{"private-text", "65=Z|", "socket_trace_incomplete", "socket_write_failed", "|35=A|"} {
 		if strings.Contains(logs, bad) {
 			t.Errorf("unexpected trace content %q", bad)

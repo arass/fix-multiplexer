@@ -143,10 +143,11 @@ type Retention struct {
 }
 
 type Logging struct {
-	ShowUpstreamHost bool     `yaml:"show_upstream_host,omitempty"`
-	Level            string   `yaml:"level"`
-	Mode             string   `yaml:"mode"`
-	RedactTags       []string `yaml:"redact_tags"`
+	ShowUpstreamHost   bool     `yaml:"show_upstream_host,omitempty"`
+	ShowDownstreamHost bool     `yaml:"show_downstream_host,omitempty"`
+	Level              string   `yaml:"level"`
+	Mode               string   `yaml:"mode"`
+	RedactTags         []string `yaml:"redact_tags"`
 }
 
 func Defaults() Config {
