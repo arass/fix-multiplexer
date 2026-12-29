@@ -17,7 +17,9 @@ func (l *engineLog) adminFrame(m *quickfix.Message, inbound bool) {
 	direction := "outbound"
 	if inbound {
 		direction = "inbound"
-		if p.awaiting {
+		if p.proof != nil {
+			phase = "sync"
+		} else if p.awaiting {
 			phase = "logon"
 			if p.requested {
 				phase = "reset"
@@ -53,7 +55,7 @@ func (l *engineLog) adminFrame(m *quickfix.Message, inbound bool) {
 	switch typ {
 	case "A", "2", "3", "4", "5":
 	default:
-		if phase == "session" {
+		if phase == "session" || phase == "sync" {
 			return
 		}
 		typ = "unexpected"

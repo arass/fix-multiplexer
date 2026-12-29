@@ -138,7 +138,7 @@ func TestUpstreamLowLogonPair(t *testing.T) {
 	}
 }
 
-func TestLowLogonRetryRearmsOnlyAfterSuccess(t *testing.T) {
+func TestLowLogonRetryRequiresFreshRestart(t *testing.T) {
 	id := quickfix.SessionID{BeginString: "FIX.4.4", SenderCompID: "DEST", TargetCompID: "SOURCE"}
 	store, now := testStore(t, 0)
 	old := framed("D").Bytes()
@@ -158,13 +158,9 @@ func TestLowLogonRetryRearmsOnlyAfterSuccess(t *testing.T) {
 		reply := framed("A")
 		reply.Header.SetInt(34, seq)
 		reply.Header.SetString(52, now.Format("20060102-15:04:05.000"))
-		if out.Body.Has(141) || p.incoming(reply, id) != nil || p.retry != wantRetry {
+		rejected := p.incoming(reply, id) != nil
+		if out.Body.Has(141) || rejected != (seq == 4176) || p.retry != wantRetry {
 			t.Fatalf("wrong retry state at %d", seq)
-		}
-		if seq == 4176 {
-			if err := p.loggedOn(); err != nil {
-				t.Fatal(err)
-			}
 		}
 		p.disconnected()
 	}
@@ -178,15 +174,20 @@ func TestLowLogonRetryRearmsOnlyAfterSuccess(t *testing.T) {
 		t.Fatal("accepted unconfirmed reset")
 	}
 	p.disconnected()
-	records, err := store.GetMessages(1, 1)
+	if _, err := store.GetMessages(1, 1); !errors.Is(err, errUnverifiedReset) {
+		t.Fatal("old history eligible for replay after refusal")
+	}
+	records, err := store.MessageStore.GetMessages(1, 1)
 	if err != nil || len(records) != 1 || !bytes.Equal(records[0], old) || store.NextTargetMsgSeqNum() != 4176 || store.NextSenderMsgSeqNum() != 2 {
 		t.Fatal("refusal lost durable history")
 	}
 	ordinary(1, false)
 	ordinary(2541, false)
 	ordinary(4176, false)
+	ordinary(1, false) // still inside the cooldown
+	*now = now.Add(time.Minute)
 	ordinary(3, false)
-	ordinary(4176, false)
+	ordinary(6, false)
 	ordinary(1, true)
 }
 
@@ -427,7 +428,12 @@ func TestAutoResetHandshake(t *testing.T) {
 					t.Fatal("repeated reset loop")
 				}
 			}
-			records, err := s.GetMessages(1, 1)
+			if want {
+				if _, err := s.GetMessages(1, 1); !errors.Is(err, errUnverifiedReset) {
+					t.Fatal("unverified history available to the replay engine")
+				}
+			}
+			records, err := s.MessageStore.GetMessages(1, 1)
 			if err != nil || len(records) != 1 || !bytes.Equal(records[0], old) || s.NextTargetMsgSeqNum() != 91 || s.NextSenderMsgSeqNum() != 2 || bytes.Contains(logs.Bytes(), []byte("synthetic-secret")) {
 				t.Fatal("previous history lost or credential logged")
 			}

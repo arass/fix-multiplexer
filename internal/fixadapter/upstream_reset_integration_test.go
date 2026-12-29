@@ -14,6 +14,7 @@ import (
 
 	"fix-multiplexer/internal/config"
 	"fix-multiplexer/internal/observability"
+	"fix-multiplexer/internal/testfix"
 	"github.com/quickfixgo/quickfix"
 )
 
@@ -30,6 +31,8 @@ func TestUpstreamResetOnWire(t *testing.T) {
 		{"live send failure", "auto", false, false},
 		{"live disabled", "auto", false, false},
 		{"restart at one", "auto", false, false},
+		{"restart with gap", "auto", false, false},
+		{"wrong proof", "auto", false, false},
 		{"low replies", "", false, false},
 		{"low then declined", "auto", false, false},
 		{"low then disconnected", "auto", false, false},
@@ -71,6 +74,15 @@ func TestUpstreamResetOnWire(t *testing.T) {
 				t.Fatal(err)
 			}
 			store := r.Application.upstreamReset.store
+			withGap := tc.name == "restart with gap" || tc.name == "wrong proof"
+			if withGap {
+				old := framed("D")
+				old.Header.SetInt(34, 2)
+				old.Body.SetString(11, "prior-session-order")
+				if err := store.SaveMessage(2, old.Bytes()); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.name == "live send failure" {
 				r.Application.sendAdmin = func(quickfix.Messagable, quickfix.SessionID) error {
 					return errors.New("synthetic queue failure")
@@ -96,6 +108,13 @@ func TestUpstreamResetOnWire(t *testing.T) {
 					}
 				}
 				switch tc.name {
+				case "restart with gap":
+					check("upstream gap recovered and heartbeat verified")
+					check(`"msg":"upstream_recovered"`)
+					check(`"possible_duplicate":true`)
+					check(`"original_sending_time":`)
+				case "wrong proof":
+					check(`"reason":"sync_invalid_heartbeat"`)
 				case "restart at one", "confirmed":
 					check(`"direction":"outbound","msg_type":"A","sequence":1,"reset_flag":"Y"`)
 					check(`"phase":"reset","sequence":1,"reset_flag":"Y"`)
@@ -216,7 +235,7 @@ func TestUpstreamResetOnWire(t *testing.T) {
 					} else {
 						first.Close()
 					}
-				case "restart at one":
+				case "restart at one", "restart with gap", "wrong proof":
 					reply(first, "A", 1, false)
 				case "low replies", "low then declined", "low then disconnected":
 					// Each failed ordinary Logon consumes a sender number for
@@ -228,6 +247,116 @@ func TestUpstreamResetOnWire(t *testing.T) {
 				}
 			}
 			second := accept(1, true)
+			if withGap {
+				reader := bufio.NewReader(second)
+				reply(second, "A", 4, false)
+				request := readAdmin(t, reader)
+				begin, _ := request.Body.GetInt(7)
+				end, endErr := request.Body.GetInt(16)
+				if !request.IsMsgTypeOf("2") || begin != 1 || endErr != nil || end != 0 || r.Router.Ready() {
+					t.Fatal("expected engine recovery from 1 before routing")
+				}
+				send := func(typ string, seq int, set func(*quickfix.Message)) {
+					t.Helper()
+					m := framed(typ)
+					m.Header.SetString(49, c.Upstream.Target)
+					m.Header.SetString(56, c.Upstream.Sender)
+					m.Header.SetInt(34, seq)
+					m.Header.SetString(52, time.Now().UTC().Format("20060102-15:04:05.000"))
+					set(m)
+					if _, err := second.Write(m.Bytes()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				send("4", 1, func(m *quickfix.Message) {
+					m.Header.SetBool(43, true)
+					m.Body.SetBool(123, true)
+					m.Body.SetInt(36, 5)
+				})
+				probe := readAdmin(t, reader)
+				token, _ := probe.Body.GetString(112)
+				if !probe.IsMsgTypeOf("1") || token == "" || r.Router.Ready() {
+					t.Fatal("expected TestRequest while still offline")
+				}
+				send("2", 5, func(m *quickfix.Message) {
+					m.Body.SetInt(7, 2)
+					m.Body.SetInt(16, 0)
+				})
+				fill := readAdmin(t, reader)
+				gap, _ := fill.Body.GetBool(123)
+				next, _ := fill.Body.GetInt(36)
+				if !fill.IsMsgTypeOf("4") || !gap || next != 4 || r.Router.Ready() {
+					t.Fatal("provisional replay exposed old messages or enabled routing")
+				}
+				if tc.name == "wrong proof" {
+					token += "-wrong"
+				}
+				send("0", 6, func(m *quickfix.Message) { m.Body.SetString(112, token) })
+				if tc.name == "wrong proof" {
+					resume := accept(44, false)
+					defer resume.Close()
+					if r.Router.Ready() || store.NextTargetMsgSeqNum() != expected || !r.Stores.Healthy() {
+						t.Fatal("invalid proof changed durable target or enabled routing")
+					}
+					return
+				}
+				waitLogged(t, ctx, r, 1)
+				if !r.Router.Ready() || store.NextSenderMsgSeqNum() != 4 {
+					t.Fatal("missing verified recovery")
+				}
+				client := testfix.NewPeer()
+				cs, clientID, err := testfix.Settings("CLIENT", c.Downstream.Target, c.Downstream.Listen, c.Downstream.Dictionary, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ci, err := testfix.Connect(client, cs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer ci.Stop()
+				wait(t, ctx, client.Logons)
+				waitLogged(t, ctx, r, 2)
+				const orderID = "after-recovery"
+				if err := quickfix.SendToTarget(testfix.Order(orderID), clientID); err != nil {
+					t.Fatal(err)
+				}
+				order := readAdmin(t, reader)
+				if id, _ := order.Body.GetString(11); !order.IsMsgTypeOf("D") || id != orderID {
+					t.Fatal("fresh order not forwarded")
+				}
+				send("2", 7, func(m *quickfix.Message) {
+					m.Body.SetInt(7, 1)
+					m.Body.SetInt(16, 0)
+				})
+				fill = readAdmin(t, reader)
+				if n, _ := fill.Body.GetInt(36); !fill.IsMsgTypeOf("4") || n != 4 {
+					t.Fatal("unexpected replay of prior session history")
+				}
+				replay := readAdmin(t, reader)
+				id, _ := replay.Body.GetString(11)
+				dup, _ := replay.Header.GetBool(43)
+				orig, _ := replay.Header.GetString(122)
+				stamp, _ := order.Header.GetString(52)
+				if id != orderID || !dup || orig == "" || orig != stamp {
+					t.Fatal("new session replay failed")
+				}
+				send("8", 8, func(m *quickfix.Message) {
+					report := testfix.Report(orderID)
+					for _, tag := range report.Body.Tags() {
+						value, _ := report.Body.GetString(tag)
+						m.Body.SetString(tag, value)
+					}
+				})
+				report := wait(t, ctx, client.Messages)
+				if id, _ := report.Body.GetString(11); !report.IsMsgTypeOf("8") || id != orderID {
+					t.Fatal("report did not reach the downstream client")
+				}
+				second.Close()
+				resume := accept(5, false)
+				reply(resume, "A", 9, false)
+				waitLogged(t, ctx, r, 2)
+				return
+			}
 			if tc.name == "low then declined" || tc.name == "low then disconnected" {
 				if tc.name == "low then declined" {
 					reply(second, "A", 1, false)
@@ -242,7 +371,12 @@ func TestUpstreamResetOnWire(t *testing.T) {
 					t.Fatal("unconfirmed reset changed the durable target")
 				}
 				reply(resume, "A", expected, false)
-				waitLogged(t, ctx, r, 1)
+				// A peer can catch up by sending thousands of unsuccessful
+				// Logons. Matching the old number cannot prove continuity.
+				accept(51, false).Close()
+				if r.Router.Ready() || !store.resetPending() {
+					t.Fatal("catch-up after failed reset exposed the old session")
+				}
 				return
 			}
 			if tc.name == "declined" {

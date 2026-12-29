@@ -204,7 +204,13 @@ func New(c config.Config, observer ...*observability.Recorder) (*Runtime, error)
 	for id, store := range a.clientStores {
 		store.clientNumber = clientNumbers[id]
 	}
-	a.upstreamReset = &upstreamReset{auto: c.Upstream.ResetOnLogon == "auto", observer: r.Observer, now: time.Now}
+	a.upstreamReset = &upstreamReset{auto: c.Upstream.ResetOnLogon == "auto", observer: r.Observer, now: time.Now, pool: r.UpstreamTransport}
+	if state, _ := r.Stores.State(a.Upstream.String()); state.ResetPending {
+		if !a.upstreamReset.auto {
+			return nil, errors.New("unresolved upstream reset requires reset_on_logon auto or coordinated offline recovery")
+		}
+		r.Observer.OperationalError("unresolved upstream reset restored, previous replay remains blocked")
+	}
 	upstreamStores := trackingFactory{
 		base: file.NewStoreFactory(u), stores: &r.stores, manager: r.Stores, window: c.Retention.UpstreamWindow,
 		reset: a.upstreamReset, lifecycleReset: c.Upstream.ResetOnLogon == "true" || c.Upstream.ResetOnLogout || c.Upstream.ResetOnDisconnect,

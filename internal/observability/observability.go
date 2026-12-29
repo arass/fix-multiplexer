@@ -62,8 +62,20 @@ func Label(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return "s_" + hex.EncodeToString(sum[:8])
 }
-func (r *Recorder) Application(direction, id, typ string, sequence int, outcome string) {
-	r.log.Info("application", "direction", direction, "session", Label(id), "msg_type", typ, "sequence", sequence, "outcome", outcome)
+func (r *Recorder) Application(direction, id, typ string, sequence int, outcome string, possibleDuplicate bool, original time.Time) {
+	fields := []any{"direction", direction, "session", Label(id), "msg_type", typ, "sequence", sequence, "outcome", outcome}
+	if possibleDuplicate {
+		fields = append(fields, "possible_duplicate", true)
+		if !original.IsZero() {
+			fields = append(fields, "original_sending_time", original.UTC())
+		}
+	}
+	r.log.Info("application", fields...)
+}
+
+func (r *Recorder) UpstreamRecovered(id string, attempts int, elapsed time.Duration) {
+	r.log.Info("upstream_recovered", "side", "upstream", "session", Label(id),
+		"logon_attempts", attempts, "elapsed_ms", elapsed.Milliseconds())
 }
 
 // Frame records an engine or socket observation. The adapter supplies only

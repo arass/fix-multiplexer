@@ -2,7 +2,7 @@
 
 ## Mission
 
-Upstream Logon defaults to `auto`. Try normal recovery first. An explicit peer reset signal, one fresh unexpected restart at 1 or two consecutive valid low Logon replies can trigger one request after a one-second delay. Preserve ordinary reconnect timing. Log the outcome by default and expose upstream administrative metadata at debug level. For our automatic request only, accept a fresh peer Logon at 1 with 141=Y or an omitted reset flag and no conflicting next expected number. Preserve history until engine acceptance. Unconditional lifecycle resets remain opt-in. See [upstream sequence resets](CONFIGURATION.md#upstream-sequence-resets) for trigger limits and configuration compatibility.
+Upstream Logon defaults to `auto`. Try normal recovery first. An explicit peer reset signal, one fresh unexpected restart at 1 or two consecutive valid low Logon replies can trigger a request after a one-second delay. Preserve ordinary reconnect timing. Block old replay across restarts until confirmation. Accept a fresh sequence-1 reply to our request or verify an eligible advancing reply without 141 through QuickFIX/Go gap recovery and a fresh challenge before enabling routing. Log the outcome by default and expose upstream administrative metadata at debug level. Unconditional lifecycle resets remain opt-in. See [upstream sequence resets](CONFIGURATION.md#upstream-sequence-resets) for eligibility, retry limits and configuration compatibility.
 
 Support opt-in peer-initiated live upstream resets. Default `allow_live_reset` to false, keep it independent of reconnect behavior, protect pending orders, pause routing during the acknowledgement and preserve independent downstream sessions. Record local handoff and failure limitations.
 

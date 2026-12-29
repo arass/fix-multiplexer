@@ -36,9 +36,12 @@ upstream:
   #                   against the same expected sequence. Retry after 1s.
   #                   Only for our auto request, a fresh Logon at 34=1 can
   #                   confirm with 141=Y or omit 141. An explicit 141=N
-  #                   refuses it. If 141 is absent and the peer supplies 789,
-  #                   it must expect our next message at 2. Confirmation
-  #                   replaces the previous upstream replay history.
+  #                   refuses it. If present, 789 must be 2. An advancing
+  #                   reply below our old expectation without 141 requires
+  #                   gap fills and an echoed TestRequest within 10s.
+  #                   Confirmation replaces previous replay history.
+  #                   Until then, old replay and routing stay blocked even
+  #                   across restarts. See docs/CONFIGURATION.md.
   #                   Disconnects and Logout text alone never trigger resets.
   #   false           Decline resets at connection setup and use normal recovery.
   #   true            Clear local history BEFORE every Logon attempt, even

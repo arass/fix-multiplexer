@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"fix-multiplexer/internal/config"
 	"fix-multiplexer/internal/fileoutput"
@@ -51,6 +52,10 @@ func (a *Application) OnLogon(id quickfix.SessionID) {
 	if id == a.Upstream && a.upstreamReset != nil {
 		if a.live != nil && a.upstreamReset.store.liveTrialActive() {
 			a.acknowledgeLiveReset()
+			return
+		}
+		if a.upstreamReset.proof != nil {
+			a.startUpstreamProof()
 			return
 		}
 		if err := a.upstreamReset.loggedOn(); err != nil {
@@ -147,6 +152,9 @@ func (a *Application) ToAdmin(m *quickfix.Message, id quickfix.SessionID) {
 
 // ToApp is invoked for outbound replay too. It never routes any message.
 func (a *Application) ToApp(m *quickfix.Message, id quickfix.SessionID) error {
+	if id == a.Upstream && a.upstreamReset != nil && a.upstreamReset.store.resetPending() {
+		return errUnverifiedReset
+	}
 	dup, _ := m.Header.GetBool(43)
 	if a.Observer != nil {
 		if dup {
@@ -187,6 +195,9 @@ func (a *Application) FromAdmin(m *quickfix.Message, id quickfix.SessionID) quic
 		return quickfix.RejectLogon{Text: "gateway: store unavailable or session retired"}
 	}
 	if id == a.Upstream {
+		if a.upstreamReset != nil && a.upstreamReset.proof != nil {
+			return a.verifyUpstreamProof(m)
+		}
 		if a.live != nil {
 			if a.upstreamReset.store.liveTrialActive() {
 				return quickfix.NewMessageRejectError("gateway: live reset pending", 5, nil)
@@ -281,6 +292,9 @@ func (n upstreamRejectNotice) Clone() (gateway.Message, error) {
 	return &Message{out: m}, nil
 }
 func (a *Application) FromApp(m *quickfix.Message, id quickfix.SessionID) quickfix.MessageRejectError {
+	if id == a.Upstream && a.upstreamReset != nil && a.upstreamReset.proof != nil {
+		return a.upstreamReset.abortProof("application_before_sync")
+	}
 	if id == a.Upstream && a.live != nil && a.upstreamReset.store.liveTrialActive() {
 		return reject(m, "gateway: live reset pending", 4)
 	}
@@ -347,7 +361,13 @@ func (a *Application) record(m *quickfix.Message, id quickfix.SessionID, directi
 	if a.redact[34] {
 		seq = 0
 	}
-	a.Observer.Application(direction, id.String(), typ, seq, outcome)
+	var original time.Time
+	dup, _ := m.Header.GetBool(43)
+	dup = dup && !a.redact[43]
+	if dup && !a.redact[122] {
+		original, _ = m.Header.GetTime(122)
+	}
+	a.Observer.Application(direction, id.String(), typ, seq, outcome, dup, original)
 }
 func reject(m *quickfix.Message, text string, reason int) quickfix.MessageRejectError {
 	ref, _ := m.Body.GetString(11)

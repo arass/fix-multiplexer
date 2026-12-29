@@ -27,6 +27,7 @@ type State struct {
 	Active         bool      `json:"active"`
 	LastDisconnect time.Time `json:"last_disconnect"`
 	Retired        bool      `json:"retired"`
+	ResetPending   bool      `json:"reset_pending,omitempty"`
 }
 type entry struct {
 	root, path string
@@ -177,6 +178,27 @@ func (m *Manager) CanUse(id string) bool {
 	defer m.mu.Unlock()
 	e, ok := m.entries[id]
 	return !m.closed && ok && !e.state.Retired && !m.failed.Load()
+}
+
+// SetResetPending fences the previous upstream session across process restarts.
+// Keep the original store intact until the new session has been verified.
+func (m *Manager) SetResetPending(id string, pending bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.entries[id]
+	if e == nil || m.closed || e.state.Retired || m.failed.Load() {
+		return ErrStorage
+	}
+	if e.state.ResetPending == pending {
+		return nil
+	}
+	e.state.ResetPending = pending
+	if err := m.save(e); err != nil {
+		e.state.ResetPending = true
+		m.failed.Store(true)
+		return ErrStorage
+	}
+	return nil
 }
 func (m *Manager) Healthy() bool      { return !m.failed.Load() }
 func (m *Manager) CachedUsage() int64 { return m.used.Load() }

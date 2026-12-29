@@ -35,7 +35,7 @@ func TestMetadataNeverLogsPayloads(t *testing.T) {
 	var out bytes.Buffer
 	r := New(&out)
 	id := "synthetic-client-secret"
-	r.Application("downstream", id, "D", 2, "queued_upstream")
+	r.Application("downstream", id, "D", 2, "queued_upstream", false, time.Time{})
 	r.Session(id, false, true)
 	r.EngineError(id)
 	r.AuthenticationFailure(id, 1)

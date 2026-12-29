@@ -48,6 +48,11 @@ func (s *guardedStore) discardTrial() {
 	s.mu.Unlock()
 }
 
+func (s *guardedStore) resetPending() bool {
+	state, _ := s.manager.State(s.id)
+	return state.ResetPending
+}
+
 func (s *guardedStore) write(extra int64, f func() error) error {
 	return s.manager.Write(s.id, extra, func() error { s.mu.Lock(); defer s.mu.Unlock(); return f() })
 }
@@ -69,20 +74,24 @@ func (s *guardedStore) NextTargetMsgSeqNum() int {
 	return s.MessageStore.NextTargetMsgSeqNum()
 }
 func (s *guardedStore) SaveMessage(n int, b []byte) error {
-	stored, _, err := s.storageBytes(b)
+	stored, _, _, err := s.storageBytes(b)
 	if err != nil {
 		return err
 	}
 	return s.write(int64(len(stored)+128), func() error { return s.MessageStore.SaveMessage(n, stored) })
 }
 func (s *guardedStore) SaveMessageAndIncrNextSenderMsgSeqNum(n int, b []byte) error {
-	stored, resetLogon, err := s.storageBytes(b)
+	stored, typ, resetLogon, err := s.storageBytes(b)
 	if err != nil {
 		return err
 	}
 	// A peer that ignores the challenge must not latch a gateway-wide disk
 	// failure. Keep this bounded exchange entirely in the provisional store.
 	s.mu.Lock()
+	if proof, ok := s.trial.(*proofStore); ok {
+		defer s.mu.Unlock()
+		return proof.save(n, typ, stored)
+	}
 	if offer, ok := s.trial.(*offerStore); ok {
 		defer s.mu.Unlock()
 		return offer.save(n, stored, resetLogon)
@@ -119,38 +128,47 @@ func (s *guardedStore) SaveMessageAndIncrNextSenderMsgSeqNum(n int, b []byte) er
 // QuickFIX/Go gap-fills administrative messages during resend. Retain only
 // Logon framing and sequence metadata in its store; the original bytes still
 // go to the counterparty unchanged. Application replay bytes are untouched.
-func (s *guardedStore) storageBytes(b []byte) (stored []byte, resetLogon bool, err error) {
+func (s *guardedStore) storageBytes(b []byte) (stored []byte, typ string, resetLogon bool, err error) {
 	m := quickfix.NewMessage()
 	if err := quickfix.ParseMessage(m, bytes.NewBuffer(b)); err != nil {
 		s.manager.Fail()
-		return nil, false, retention.ErrStorage
+		return nil, "", false, retention.ErrStorage
 	}
-	typ, err := m.MsgType()
+	typ, err = m.MsgType()
 	if err != nil {
 		s.manager.Fail()
-		return nil, false, retention.ErrStorage
+		return nil, "", false, retention.ErrStorage
 	}
 	if typ != "A" {
-		return b, false, nil
+		return b, typ, false, nil
 	}
 	out := quickfix.NewMessage()
 	for _, tag := range []quickfix.Tag{8, 35, 34, 49, 56, 52} {
 		value, err := m.Header.GetBytes(tag)
 		if err != nil {
 			s.manager.Fail()
-			return nil, false, retention.ErrStorage
+			return nil, "", false, retention.ErrStorage
 		}
 		out.Header.SetBytes(tag, append([]byte(nil), value...))
 	}
 	reset, _ := m.Body.GetBool(141)
 	seq, _ := m.Header.GetInt(34)
-	return out.Bytes(), reset && seq == 1, nil
+	return out.Bytes(), typ, reset && seq == 1, nil
 }
 func (s *guardedStore) IncrNextSenderMsgSeqNum() error {
 	return s.write(32, s.MessageStore.IncrNextSenderMsgSeqNum)
 }
 func (s *guardedStore) IncrNextTargetMsgSeqNum() error {
 	s.mu.Lock()
+	if proof, ok := s.trial.(*proofStore); ok {
+		err := proof.IncrNextTargetMsgSeqNum()
+		finish := proof.finish
+		s.mu.Unlock()
+		if err == nil && finish != nil {
+			return finish()
+		}
+		return err
+	}
 	if offer, ok := s.trial.(*offerStore); ok {
 		defer s.mu.Unlock()
 		return offer.consumeLogon()
@@ -169,6 +187,12 @@ func (s *guardedStore) SetNextSenderMsgSeqNum(n int) error {
 	return s.write(32, func() error { return s.MessageStore.SetNextSenderMsgSeqNum(n) })
 }
 func (s *guardedStore) SetNextTargetMsgSeqNum(n int) error {
+	s.mu.Lock()
+	if proof, ok := s.trial.(*proofStore); ok {
+		defer s.mu.Unlock()
+		return proof.SetNextTargetMsgSeqNum(n)
+	}
+	s.mu.Unlock()
 	if s.liveTrialActive() {
 		return errLiveReset
 	}
@@ -206,6 +230,27 @@ func (s *guardedStore) IterateMessages(begin, end int, cb func([]byte) error) er
 	}
 	if !s.manager.CanUse(s.id) {
 		return retention.ErrStorage
+	}
+	if s.clientNumber == 0 && s.resetPending() {
+		// Never let the engine read the previous session on a provisional
+		// connection, even when the peer requests everything from 1.
+		s.mu.Lock()
+		proof, ok := s.trial.(*proofStore)
+		if !ok || begin < 1 || end >= proof.NextSenderMsgSeqNum() {
+			s.mu.Unlock()
+			return errUnverifiedReset
+		}
+		records, err := proof.GetMessages(begin, end)
+		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		for _, b := range records {
+			if err := cb(b); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	err := s.MessageStore.IterateMessages(begin, end, func(b []byte) error {
 		if s.window > 0 {

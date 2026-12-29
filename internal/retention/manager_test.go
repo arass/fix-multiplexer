@@ -8,6 +8,46 @@ import (
 	"time"
 )
 
+func TestResetHoldPersistsUntilVerified(t *testing.T) {
+	root := t.TempDir()
+	openStore := func() *Manager {
+		t.Helper()
+		m, err := Open([]string{root}, 100000, 10000, time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { m.Close() })
+		for _, id := range []string{"up", "down"} {
+			if _, err := m.Register(id, root); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return m
+	}
+	m := openStore()
+	if m.SetResetPending("unknown", true) == nil {
+		t.Fatal("updated unknown session")
+	}
+	for _, hold := range []bool{true, false} {
+		if m.SetResetPending("up", hold) != nil || m.SetResetPending("up", hold) != nil ||
+			m.Connected("up", false) != nil || m.Close() != nil {
+			t.Fatal("could not persist recovery state")
+		}
+		m = openStore()
+		up, _ := m.State("up")
+		down, _ := m.State("down")
+		if up.ResetPending != hold || down.ResetPending {
+			t.Fatal("recovery state lost or crossed session boundary")
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, key("up")+".json.tmp"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if m.SetResetPending("up", true) == nil || m.Healthy() {
+		t.Fatal("unwritable recovery marker did not latch storage failure")
+	}
+}
+
 func TestOfflineRetirementPersistsAndReset(t *testing.T) {
 	root := t.TempDir()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
